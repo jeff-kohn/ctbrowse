@@ -176,25 +176,27 @@ namespace ctb::app
 
    bool App::isAutoExportEnabled() const
    {
-      return true;
+      auto config = getConfig(constants::CONFIG_PATH_PREFERENCES_EXPORT);
+      return config->ReadBool(constants::CONFIG_VAL_PREFERENCES_EXPORT, false);
    }
 
 
    void App::setAutoExportEnabled([[maybe_unused]] bool enabled)
    {
-      throw ctb::Error{ "Not implemented" };
+      getConfig(constants::CONFIG_PATH_PREFERENCES_EXPORT)->Write(wxString{ constants::CONFIG_VAL_PREFERENCES_EXPORT }, enabled);
    }
 
 
    bool App::isStartupSyncEnabled() const
    {
-      return false;
+      auto config = getConfig(constants::CONFIG_PATH_PREFERENCE_DATASYNC);
+      return config->ReadBool(constants::CONFIG_VAL_SYNC_ON_STARTUP, false);
    }
 
 
    void App::setStartupSyncEnabled([[maybe_unused]] bool enabled)
    {
-      throw ctb::Error{ "Not implemented" };
+      getConfig(constants::CONFIG_PATH_PREFERENCE_DATASYNC) ->Write(wxString{ constants::CONFIG_VAL_DEFAULT_SYNC_TABLES }, enabled);
    }
 
 

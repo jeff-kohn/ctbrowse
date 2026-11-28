@@ -36,7 +36,7 @@ namespace ctb::app
    auto getExportOptionsForCollection(std::string_view collection_name) -> std::expected<CtDatasetExportOptions, ctb::Error>
    {
 
-      ScopedConfigPath config{ wxGetApp().getConfig(ctb::format(constants::FMT_CONFIG_PATH_DATASET_EXPORT, collection_name)) };
+      ScopedConfigPath config{ wxGetApp().getConfig(ctb::format(constants::FMT_CONFIG_PATH_EXPORT_COLLECTION, collection_name)) };
       auto             serialized_options = config->Read(constants::CONFIG_VAL_EXPORT_OPTIONS, wxEmptyString).utf8_string();
 
       if (serialized_options.empty())
@@ -66,7 +66,7 @@ namespace ctb::app
       }
 
       ScopedConfigPath config{ wxGetApp().getConfig(
-         ctb::format(constants::FMT_CONFIG_PATH_DATASET_EXPORT, export_options.collection_name.c_str())) };
+         ctb::format(constants::FMT_CONFIG_PATH_EXPORT_COLLECTION, export_options.collection_name.c_str())) };
       config->Write(constants::CONFIG_VAL_EXPORT_OPTIONS, serialized_result->c_str());
    }
 

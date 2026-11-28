@@ -60,7 +60,7 @@ namespace ctb::app
             | rng::to<wxArrayInt>();                                                                                     // convert to array
 
          // whether the "Sync on Startup" box should be checked.
-         m_startup_sync_val = cfg->ReadBool(constants::CONFIG_VAL_SYNC_ON_STARTUP, false);
+         m_startup_sync_val = wxGetApp().isStartupSyncEnabled();
 
          TransferDataToWindow();
          return true;
