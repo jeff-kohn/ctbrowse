@@ -478,7 +478,7 @@ namespace ctb::app
 
          DatasetPtr ds{}; // don't load until we're sure we need it.
 
-         for (auto& collection : export_collections)
+         for (const auto& collection : export_collections)
          {
             try
             {
@@ -600,13 +600,12 @@ namespace ctb::app
    void MainFrame::onMenuEditClearFiltersUpdateUI([[maybe_unused]] wxUpdateUIEvent& event)
    {
       bool enable = false;
-      if (auto dataset = getDataset(false); dataset != nullptr)
-      {
-         if (!dataset->multivalFilters().empty() or !dataset->propFilters().empty())
+      if (auto dataset = getDataset(false); (dataset != nullptr) && (!dataset->multivalFilters().empty() or !dataset->propFilters().empty()))
+      
          {
             enable = true;
          }
-      }
+      
       event.Enable(enable);
    }
 
@@ -977,7 +976,7 @@ namespace ctb::app
    }
 
 
-   auto MainFrame::getDataset(bool throw_on_null) -> DatasetPtr
+   auto MainFrame::getDataset(bool throw_on_null) const -> DatasetPtr
    {
       auto dataset = m_event_source->getDataset();
       if (nullptr == dataset.get() and throw_on_null) throw Error{ Error::Category::ArgumentError, constants::ERROR_STR_NULLPTR_ARG };

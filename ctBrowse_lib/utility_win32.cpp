@@ -90,7 +90,7 @@ namespace ctb::win32
       // add the handles to the return value, then add the process to the job and resume its thread before returning.
       ProcessJobHandles proc_info{ .process_handle = HandlePtr{ pi.hProcess },
                                    .job_handle     = std::move(job_handle),
-                                   .thread_handle  = HandlePtr{ pi.hThread } };
+                                   .thread_handle  = HandlePtr{ pi.hThread }, };
 
       if (!AssignProcessToJobObject(proc_info.job_handle.get(), proc_info.process_handle.get()))
       {

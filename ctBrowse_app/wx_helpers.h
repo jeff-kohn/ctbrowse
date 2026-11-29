@@ -52,7 +52,7 @@ namespace ctb::app
          [] (auto&& str)
          {
             return wxString{ std::forward<decltype(str)>(str) };
-         }
+         },
       };
 
       return std::forward<decltype(strings)>(strings) | vws::transform(overloaded)

@@ -30,7 +30,7 @@ namespace ctb::app
       }
 
    protected:
-      DetailsViewPurchasedWine(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
+      explicit DetailsViewPurchasedWine(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
       {}
 
       DECLARE_DATASET_WINDOW_FACTORY;

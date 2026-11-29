@@ -81,7 +81,7 @@ namespace ctb
       { 
          TableSort{ { Prop::WineName,   Prop::Vintage                           }, constants::SORT_OPTION_WINE_VINTAGE   },
          TableSort{ { Prop::Vintage,    Prop::WineName                          }, constants::SORT_OPTION_VINTAGE_WINE   },
-         TableSort{ { Prop::Location,   Prop::Bin,       Prop::WineAndVintage   }, constants::SORT_OPTION_LOC_BIN,       },
+         TableSort{ { Prop::Location,   Prop::Bin,       Prop::WineAndVintage   }, constants::SORT_OPTION_LOC_BIN      },
          TableSort{ { Prop::Locale,     Prop::WineName,  Prop::Vintage          }, constants::SORT_OPTION_LOCALE_WINE    },
          TableSort{ { Prop::Region,     Prop::WineName,  Prop::Vintage          }, constants::SORT_OPTION_REGION_WINE    },
          TableSort{ { Prop::CtScore,    Prop::MyScore,   Prop::WineName         }, constants::SORT_OPTION_SCORE_CT, true },

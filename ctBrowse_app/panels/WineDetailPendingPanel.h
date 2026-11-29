@@ -19,7 +19,7 @@ namespace ctb::app
    private:
       DECLARE_DATASET_WINDOW_FACTORY;
 
-      WineDetailPendingPanel(const DatasetEventSourcePtr& source) : WineDetailBasePanel{ source, constants::LBL_ORDER_DETAILS }
+      explicit WineDetailPendingPanel(const DatasetEventSourcePtr& source) : WineDetailBasePanel{ source, constants::LBL_ORDER_DETAILS }
       {}
 
       void addDetails(DetailRows& rows, const DatasetEventSourcePtr& source) override

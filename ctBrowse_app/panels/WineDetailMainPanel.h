@@ -29,7 +29,7 @@ namespace ctb::app
 
       DECLARE_DATASET_WINDOW_FACTORY;
 
-      WineDetailMainPanel(const DatasetEventSourcePtr& source) : WineDetailBasePanel{ source }
+      explicit WineDetailMainPanel(const DatasetEventSourcePtr& source) : WineDetailBasePanel{ source }
       {}
 
       // base class overrides

@@ -21,7 +21,7 @@ namespace ctb::app
    private:
       DECLARE_DATASET_WINDOW_FACTORY;
 
-      WineDetailPrivateNotesPanel(const DatasetEventSourcePtr& event_source) : WineDetailBasePanel{ event_source }
+      explicit WineDetailPrivateNotesPanel(const DatasetEventSourcePtr& event_source) : WineDetailBasePanel{ event_source }
       {}
 
       void addDetails([[maybe_unused]] DetailRows& rows,

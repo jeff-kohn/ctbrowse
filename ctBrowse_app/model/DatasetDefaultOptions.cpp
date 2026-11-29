@@ -48,7 +48,7 @@ namespace ctb::app::DatasetDefaultOptions
          .collection_name = dataset->getCollectionName(),
          .active_sort     = dataset->activeSort(),
          .multival_filters{ std::from_range, vws::values(dataset->multivalFilters().activeFilters()) },
-         .prop_filters{ std::from_range, vws::values(dataset->propFilters().activeFilters())     }
+         .prop_filters{ std::from_range, vws::values(dataset->propFilters().activeFilters())     },
       };
    }
 

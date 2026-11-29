@@ -20,7 +20,7 @@ namespace ctb::app
    {
       std::string value{};
 
-      auto& cache   = wxGetApp().getDatasetManager().getProReviewsCache();
+      const auto& cache   = wxGetApp().getDatasetManager().getProReviewsCache();
       auto  wine_id = ds->getProperty(CtProp::iWineId).asUInt64().value_or(0);
       value         = (cache.*m_value_fn)(wine_id);
 

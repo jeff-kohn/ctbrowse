@@ -32,7 +32,7 @@ namespace ctb::app
       }
 
    protected:
-      DetailsViewBottleInventory(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
+      explicit DetailsViewBottleInventory(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
       {}
 
       DECLARE_DATASET_WINDOW_FACTORY;

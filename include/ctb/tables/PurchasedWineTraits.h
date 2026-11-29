@@ -78,7 +78,7 @@ namespace ctb
          TableSort{ { Prop::PendingOrderDate,    Prop::WineName, Prop::Vintage  }, constants::SORT_OPTION_PURCHASE_DATE, true },
          TableSort{ { Prop::WineName,            Prop::Vintage                  }, constants::SORT_OPTION_WINE_VINTAGE        },
          TableSort{ { Prop::Vintage,             Prop::WineName                 }, constants::SORT_OPTION_VINTAGE_WINE        },
-         TableSort{ { Prop::PendingStoreName,    Prop::WineName, Prop::Vintage, }, constants::SORT_OPTION_STORE_NAME          },
+         TableSort{ { Prop::PendingStoreName,    Prop::WineName, Prop::Vintage }, constants::SORT_OPTION_STORE_NAME          },
       };
 
       /// @brief multi-value filters that can be used on this table.

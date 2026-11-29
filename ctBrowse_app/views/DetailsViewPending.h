@@ -30,7 +30,7 @@ namespace ctb::app
       }
 
    protected:
-      DetailsViewPending(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
+      explicit DetailsViewPending(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
       {}
 
       DECLARE_DATASET_WINDOW_FACTORY;

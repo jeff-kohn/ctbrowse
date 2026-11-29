@@ -61,7 +61,7 @@ namespace ctb
       ~CtDatasetMgr() noexcept;   //= default;
 
       /// @brief construct a CtDatasetLoader using the specified options.
-      CtDatasetMgr(const DatasetMgrOptions& opts) noexcept(false);
+      explicit CtDatasetMgr(const DatasetMgrOptions& opts) noexcept(false);
 
 
       /// @brief post-construction initialization

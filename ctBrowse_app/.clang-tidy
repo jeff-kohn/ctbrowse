@@ -2,6 +2,7 @@ Checks: "clang-diagnostic-*,cppcoreguidelines-*,modernize-*,cert-*, bugprone-*, 
   google-explicit-constructor, \
   -cppcoreguidelines-owning-memory, \
   -bugprone-easily-swappable-parameters, \
+  -bugprone-signed-bitwise, \
   -clang-analyzer-optin.core.EnumCastOutOfRange, \
   -cppcoreguidelines-avoid-const-or-ref-data-members, \
   -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access, \

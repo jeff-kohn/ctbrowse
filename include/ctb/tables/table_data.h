@@ -76,7 +76,7 @@ namespace ctb
       { TableId::Tag,          constants::TABLE_NAME_TAG          },
       { TableId::ProReview,    constants::TABLE_NAME_PROREVIEW    },
       { TableId::Bottles,      constants::TABLE_NAME_BOTTLES      },
-      { TableId::FoodTags,     constants::TABLE_NAME_FOODTAGS     }
+      { TableId::FoodTags,     constants::TABLE_NAME_FOODTAGS     },
    };
 
 

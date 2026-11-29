@@ -95,14 +95,14 @@ namespace ctb
       /// @brief the available sort orders for this table.
       static inline const std::array AvailableSorts
       { 
-         TableSort{ { Prop::RtdQtyDefault,        Prop::WineName,  }, constants::SORT_OPTION_CURVE_DEFAULT,      true },
-         TableSort{ { Prop::RtdQtyLinear,         Prop::WineName,  }, constants::SORT_OPTION_CURVE_LINEAR,       true },
-         TableSort{ { Prop::RtdQtyBellCurve,      Prop::WineName,  }, constants::SORT_OPTION_CURVE_BELL,         true },
-         TableSort{ { Prop::RtdQtyEarlyCurve,     Prop::WineName,  }, constants::SORT_OPTION_CURVE_BELL_EARLY,   true },
-         TableSort{ { Prop::RtdQtyLateCurve,      Prop::WineName,  }, constants::SORT_OPTION_CURVE_BELL_LATE,    true },
-         TableSort{ { Prop::RtdQtyFastMaturing,   Prop::WineName,  }, constants::SORT_OPTION_CURVE_FAST_MATURE,  true },
-         TableSort{ { Prop::RtdQtyEarlyAndLate,   Prop::WineName,  }, constants::SORT_OPTION_CURVE_EARLY_LATE,   true },
-         TableSort{ { Prop::RtdQtyBottlesPerYear, Prop::WineName,  }, constants::SORT_OPTION_CURVE_BOTTLES_YEAR, true },
+         TableSort{ { Prop::RtdQtyDefault,        Prop::WineName }, constants::SORT_OPTION_CURVE_DEFAULT,      true },
+         TableSort{ { Prop::RtdQtyLinear,         Prop::WineName }, constants::SORT_OPTION_CURVE_LINEAR,       true },
+         TableSort{ { Prop::RtdQtyBellCurve,      Prop::WineName }, constants::SORT_OPTION_CURVE_BELL,         true },
+         TableSort{ { Prop::RtdQtyEarlyCurve,     Prop::WineName }, constants::SORT_OPTION_CURVE_BELL_EARLY,   true },
+         TableSort{ { Prop::RtdQtyLateCurve,      Prop::WineName }, constants::SORT_OPTION_CURVE_BELL_LATE,    true },
+         TableSort{ { Prop::RtdQtyFastMaturing,   Prop::WineName }, constants::SORT_OPTION_CURVE_FAST_MATURE,  true },
+         TableSort{ { Prop::RtdQtyEarlyAndLate,   Prop::WineName }, constants::SORT_OPTION_CURVE_EARLY_LATE,   true },
+         TableSort{ { Prop::RtdQtyBottlesPerYear, Prop::WineName }, constants::SORT_OPTION_CURVE_BOTTLES_YEAR, true },
       };
 
       /// @brief multi-value filters that can be used on this table.

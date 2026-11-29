@@ -102,7 +102,7 @@ namespace ctb::app
 
          // let the combo close its list before we reload the dataset
          CallAfter(
-            [this]()
+            [this]
             {
                auto dataset = getEventHandler().getDataset(true);
                auto sorts   = dataset->availableSorts();

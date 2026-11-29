@@ -97,7 +97,7 @@ namespace ctb
       ContextPtr   m_ctx{ std::make_shared<ContextPtr::element_type>(1) };
       WorkGuard    m_work_guard{ asio::make_work_guard(*m_ctx) };
       std::jthread m_thread{
-         [this]()
+         [this]
          {
             m_ctx->run();
             OPENSSL_thread_stop();   // release this thread's OpenSSL TLS state (required since OpenSSL is statically linked)

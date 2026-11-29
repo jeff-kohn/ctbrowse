@@ -128,7 +128,7 @@ namespace ctb::detail
             [](const std::monostate)    -> MaybeT { return std::nullopt;                            },
             [](const std::string& str)  -> MaybeT { return from_str<T>(str);                        },
             [](const year_month_day&)   -> MaybeT { return {}; /* no conversion that makes sense */ },
-            [](const auto& val)         -> MaybeT { return std::optional<T>(static_cast<T>(val));   }
+            [](const auto& val)         -> MaybeT { return std::optional<T>(static_cast<T>(val));   },
          };
          return std::visit(asT, m_val);
       }
@@ -196,7 +196,7 @@ namespace ctb::detail
             [](std::monostate)                    {  return std::string{};   },
             [&fmt_str](const year_month_day& val) {  return ctb::vformat(fmt_str == FMT_DEFAULT_FORMAT ? FMT_DATE_SHORT : fmt_str, make_format_args(val)); },
             [](bool val)                          {  return val ? std::string{ constants::STR_YES } : std::string{ constants::STR_NO };                    },
-            [&fmt_str](auto val)                  {  return ctb::vformat(fmt_str,  ctb::make_format_args(val));                                            }
+            [&fmt_str](auto val)                  {  return ctb::vformat(fmt_str,  ctb::make_format_args(val));                                            },
          };
          return std::visit(asStr, m_val);
       }
@@ -270,7 +270,7 @@ namespace ctb::detail
             [](const std::monostate)            -> NullableBool { return std::nullopt;           },
             [](const std::string& str)          -> NullableBool { return textToBool(str);        },
             [](const chrono::year_month_day&)   -> NullableBool { return false;                  },
-            [](const auto& val)                 -> NullableBool { return static_cast<bool>(val); }
+            [](const auto& val)                 -> NullableBool { return static_cast<bool>(val); },
 			};
          return std::visit(asBool, m_val);
       }

@@ -66,7 +66,7 @@ namespace ctb
          { CtProp::PendingOrderDate, "PurchaseDate"    },
          { CtProp::PendingStoreName, "PurchaseStore"   },
          { CtProp::Location,         "CurrentLocation" },
-         { CtProp::WineAndSize,      "Wine"            }
+         { CtProp::WineAndSize,      "Wine"            },
       };
 
       auto getPropMapping = [&prop_mappings](const CtProp prop) -> std::pair<CtProp, std::string>

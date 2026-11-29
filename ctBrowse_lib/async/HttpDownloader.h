@@ -40,7 +40,7 @@ namespace ctb
       /// @brief construct an HttpDownloader
       /// @param executor - if supplied, will be used to run HTTP requests. Otherwise a private
       ///                   executor running on a background thread will be used.
-      HttpDownloader(asio::any_io_executor executor = asio::any_io_executor());
+      explicit HttpDownloader(asio::any_io_executor executor = asio::any_io_executor());
 
       /// @brief get an HTTP request asynchronously
       /// @param url - the url to send the GET request to

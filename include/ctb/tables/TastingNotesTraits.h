@@ -79,8 +79,8 @@ namespace ctb
          TableSort{ { Prop::TastingDate,  Prop::WineName, Prop::Vintage   }, constants::SORT_OPTION_TASTING_DATE, true },
          TableSort{ { Prop::WineName,     Prop::Vintage                   }, constants::SORT_OPTION_WINE_VINTAGE       },
          TableSort{ { Prop::Vintage,      Prop::WineName                  }, constants::SORT_OPTION_VINTAGE_WINE       },
-         TableSort{ { Prop::MyScore,      Prop::CtScore,  Prop::WineName, }, constants::SORT_OPTION_SCORE_MY,     true },
-         TableSort{ { Prop::CtScore,      Prop::MyScore,  Prop::WineName, }, constants::SORT_OPTION_SCORE_CT,     true },
+         TableSort{ { Prop::MyScore,      Prop::CtScore,  Prop::WineName }, constants::SORT_OPTION_SCORE_MY,     true },
+         TableSort{ { Prop::CtScore,      Prop::MyScore,  Prop::WineName }, constants::SORT_OPTION_SCORE_CT,     true },
       };
 
       /// @brief multi-value filters that can be used on this table.

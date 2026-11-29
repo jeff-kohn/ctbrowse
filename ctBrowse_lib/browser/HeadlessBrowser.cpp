@@ -512,7 +512,7 @@ namespace ctb
             {
                SPDLOG_DEBUG("Browser not ready, retrying in {}... ({} retries left)", retry_delay, retries);
                delayedExec(retry_delay,
-                           [this, url = move(url), retries, retry_delay]() mutable
+                           [this, url = move(url), retries, retry_delay] mutable
                            {
                               attemptWebsocketConnect(move(url), retries - 1U, retry_delay * 2);
                            });

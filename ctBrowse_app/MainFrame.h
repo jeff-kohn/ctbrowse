@@ -127,7 +127,7 @@ namespace ctb::app
       // implementation details
       void clearSearchFilter();
       void doSearchFilter();
-      auto getDataset(bool throw_on_null = true) -> DatasetPtr;
+      auto getDataset(bool throw_on_null = true) const -> DatasetPtr;
       void setDataset(const DatasetPtr& dataset);
       void updateStatusBarCounts();
 

@@ -133,7 +133,7 @@ namespace ctb
       // Specific to Tagged Wines table
       TagName,
       TagWineNote,
-      TagMaxPrice
+      TagMaxPrice,
    };
 
    

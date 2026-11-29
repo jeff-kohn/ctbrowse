@@ -18,7 +18,7 @@ namespace ctb::app
       }
 
    private:
-      WineDetailBottleInfoPanel(const DatasetEventSourcePtr& event_source) : WineDetailBasePanel{ event_source, constants::LBL_BOTTLE_INFO }
+      explicit WineDetailBottleInfoPanel(const DatasetEventSourcePtr& event_source) : WineDetailBasePanel{ event_source, constants::LBL_BOTTLE_INFO }
       {}
 
       DECLARE_DATASET_WINDOW_FACTORY;
