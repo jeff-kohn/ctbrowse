@@ -86,7 +86,7 @@ namespace ctb::app
          CallAfter(
             [this]
             {
-               wxPostEvent(m_main_frame, wxMenuEvent{ wxEVT_MENU, CmdId::CMD_COLLECTION_MY_CELLAR });
+               wxPostEvent(m_main_frame, wxMenuEvent{ wxEVT_MENU, CmdId::CMD_COLLECTION_BOTTLE_INVENTORY} );
             });
          return true;
       }
@@ -177,13 +177,13 @@ namespace ctb::app
    bool App::isAutoExportEnabled() const
    {
       auto config = getConfig(constants::CONFIG_PATH_PREFERENCES_EXPORT);
-      return config->ReadBool(constants::CONFIG_VAL_PREFERENCES_EXPORT, false);
+      return config->ReadBool(constants::CONFIG_VAL_PREFERENCES_AUTOEXPORT, false);
    }
 
 
    void App::setAutoExportEnabled([[maybe_unused]] bool enabled)
    {
-      getConfig(constants::CONFIG_PATH_PREFERENCES_EXPORT)->Write(wxString{ constants::CONFIG_VAL_PREFERENCES_EXPORT }, enabled);
+      getConfig(constants::CONFIG_PATH_PREFERENCES_EXPORT)->Write(wxString{ constants::CONFIG_VAL_PREFERENCES_AUTOEXPORT }, enabled);
    }
 
 

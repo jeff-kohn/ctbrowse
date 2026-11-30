@@ -273,15 +273,15 @@ namespace ctb::app
       menu_file->Append(menu_sync_data);
       menu_file->AppendSeparator();
 
-      //auto* menu_file_preferences = new wxMenuItem{
-      //   menu_file,
-      //   CmdId::CMD_FILE_SETTINGS,
-      //   constants::CMD_FILE_SETTINGS_LBL,
-      //   constants::CMD_FILE_SETTINGS_TIP,
-      //   wxITEM_NORMAL
-      //};
-      //menu_file->Append(menu_file_preferences);
-      //menu_file->AppendSeparator();
+      auto* menu_file_preferences = new wxMenuItem{
+         menu_file,
+         CmdId::CMD_FILE_SETTINGS,
+         constants::CMD_FILE_SETTINGS_LBL,
+         constants::CMD_FILE_SETTINGS_TIP,
+         wxITEM_NORMAL
+      };
+      menu_file->Append(menu_file_preferences);
+      menu_file->AppendSeparator();
 
       auto* menu_file_quit = new wxMenuItem(menu_file, wxID_EXIT);
       menu_file->Append(menu_file_quit);

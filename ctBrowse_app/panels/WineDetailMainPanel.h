@@ -39,7 +39,7 @@ namespace ctb::app
          auto* top_sizer = GetSizer();             assert(top_sizer);
          auto dataset    = source->getDataset();   assert(dataset);
 
-         m_wine_ctrl = ElasticMultiLineTextCtrl::create(this, source, CtProp::WineName, wxAlignment::wxALIGN_CENTER);
+         m_wine_ctrl = ElasticMultiLineTextCtrl::create(this, source, CtProp::WineName, wxAlignment::wxALIGN_CENTER_HORIZONTAL);
          m_wine_ctrl->SetFont(GetFont().MakeLarger().MakeBold());
          m_wine_ctrl->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_HOTLIGHT));
 

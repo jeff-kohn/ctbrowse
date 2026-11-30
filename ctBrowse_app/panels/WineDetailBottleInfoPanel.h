@@ -1,6 +1,7 @@
 #pragma once
 
 #include "App.h"
+#include "controls/ElasticMultiLineTextCtrl.h"
 #include "controls/PropertyValueCtrl.h"
 #include "panels/WineDetailBasePanel.h"
 
@@ -51,11 +52,12 @@ namespace ctb::app
          }
          if (dataset->hasProperty(CtProp::BottleNote))
          {
-            rows.emplace_back(top_sizer, PropertyValueCtrl::create(this, source, CtProp::BottleNote), constants::LBL_BOTTLE_NOTE);
+            auto ctrl = ElasticMultiLineTextCtrl::create(this, source, CtProp::BottleNote, wxALIGN_CENTER_HORIZONTAL);
+            top_sizer->Add(ctrl, wxSizerFlags{ 2 }.Expand().TripleBorder());
          }
          if (dataset->hasProperty(CtProp::ConsumeNote))
          {
-            rows.emplace_back(top_sizer, PropertyValueCtrl::create(this, source, CtProp::ConsumeNote), constants::LBL_CONSUME_NOTE);
+            top_sizer->Add(ElasticMultiLineTextCtrl::create(this, source, CtProp::ConsumeNote), wxSizerFlags{ 2 }.CenterHorizontal().Expand().TripleBorder());
          }
       }
    };
