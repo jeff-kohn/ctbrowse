@@ -36,20 +36,21 @@ namespace ctb::app
    auto getExportOptionsForCollection(std::string_view collection_name) -> std::expected<CtDatasetExportOptions, ctb::Error>
    {
 
-      ScopedConfigPath config{ wxGetApp().getConfig(ctb::format(constants::FMT_CONFIG_PATH_EXPORT_COLLECTION, collection_name)) };
-      auto             serialized_options = config->Read(constants::CONFIG_VAL_EXPORT_OPTIONS, wxEmptyString).utf8_string();
+      ScopedConfigPath config{ wxGetApp().settings().getConfig(ctb::format(constants::FMT_CONFIG_PATH_EXPORT_COLLECTION, collection_name)) };
+
+      auto  serialized_options = config->Read(constants::CONFIG_VAL_EXPORT_OPTIONS, wxEmptyString).utf8_string();
 
       if (serialized_options.empty())
-         return std::unexpected{ ctb::Error{ Error::Category::GeneralError, constants::FMT_ERROR_STR_NO_EXPORT_OPTIONS, collection_name } };
+         return std::unexpected{
+            ctb::Error{ Error::Category::GeneralError, constants::FMT_ERROR_STR_NO_EXPORT_OPTIONS, collection_name }
+         };
 
       auto saved_options = CtDatasetExportOptions{};
       auto ec            = glz::read_json(saved_options, serialized_options);
       if (ec)
       {
          return std::unexpected{
-            ctb::Error{ Error::Category::GeneralError,
-                       constants::FMT_ERROR_STR_INVALID_EXPORT_OPTIONS,
-                       collection_name,
+            ctb::Error{ Error::Category::GeneralError, constants::FMT_ERROR_STR_INVALID_EXPORT_OPTIONS, collection_name,
                        glz::format_error(ec) }
          };
       }
@@ -65,7 +66,7 @@ namespace ctb::app
                            glz::format_error(serialized_result.error()) };
       }
 
-      ScopedConfigPath config{ wxGetApp().getConfig(
+      ScopedConfigPath config{ wxGetApp().settings().getConfig(
          ctb::format(constants::FMT_CONFIG_PATH_EXPORT_COLLECTION, export_options.collection_name.c_str())) };
       config->Write(constants::CONFIG_VAL_EXPORT_OPTIONS, serialized_result->c_str());
    }

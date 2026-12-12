@@ -1,4 +1,6 @@
 #include "DatasetDefaultOptions.h"
+#include "AppSettings.h"
+
 
 namespace ctb::app::DatasetDefaultOptions
 {
@@ -9,8 +11,7 @@ namespace ctb::app::DatasetDefaultOptions
       {
          // At the moment this is the only dependency preventing this class from being moved to the lib in
          // the future if we decide that's desirable.
-         return ctb::format("{}/{}.{}", wxGetApp().getDataFolder(AppFolder::Defaults).generic_string(), getTableDescription(table_id),
-                            "ctbc");
+         return ctb::format("{}/{}.{}", wxGetApp().settings().getDataFolder(AppFolder::Defaults), getTableDescription(table_id), "ctbc");
       }
    }   // namespace
 

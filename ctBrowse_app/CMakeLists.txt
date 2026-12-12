@@ -41,6 +41,8 @@ target_sources(${TARGET_NAME}
      "App.cpp"
      "App.h"
      "app_constants.h"
+     "AppSettings.cpp"
+     "AppSettings.h"
      "CtCredentialManager.cpp"
      "CtCredentialManager.h"
      "CtDatasetExportOptions.cpp"
@@ -72,6 +74,8 @@ target_sources(${TARGET_NAME}
      "dialogs/CredentialDialog.h"
      "dialogs/ExportDatasetDialog.cpp"
      "dialogs/ExportDatasetDialog.h"
+     "dialogs/PreferencesDialog.cpp"
+     "dialogs/PreferencesDialog.h"
      "dialogs/TableSyncDialog.cpp"
      "dialogs/TableSyncDialog.h"
 

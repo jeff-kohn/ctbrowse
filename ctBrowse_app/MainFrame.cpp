@@ -11,6 +11,7 @@
 #include "CtDatasetExportOptions.h"
 
 #include "dialogs/ExportDatasetDialog.h"
+#include "dialogs/PreferencesDialog.h"
 #include "dialogs/TableSyncDialog.h"
 #include "model/DatasetDefaultOptions.h"
 #include "views/DatasetMultiView.h"
@@ -188,7 +189,7 @@ namespace ctb::app
          });
 
       // File menu handlers
-      //Bind(wxEVT_MENU, &MainFrame::onMenuFilePreferences, this, CmdId::CMD_FILE_SETTINGS);
+      Bind(wxEVT_MENU, &MainFrame::onMenuFilePreferences, this, CmdId::CMD_FILE_SETTINGS);
       Bind(wxEVT_MENU, &MainFrame::onMenuFileOpen, this, CmdId::CMD_FILE_OPEN);
       Bind(wxEVT_MENU, &MainFrame::onMenuFileSave, this, CmdId::CMD_FILE_SAVE);
       Bind(wxEVT_MENU, &MainFrame::onMenuFileSyncData, this, CmdId::CMD_FILE_DOWNLOAD_DATA);
@@ -398,7 +399,18 @@ namespace ctb::app
 
 
    void MainFrame::onMenuFilePreferences([[maybe_unused]] wxCommandEvent& event)
-   {}
+   {
+      try
+      {
+         PreferencesDialog dlg{ this };
+         dlg.ShowModal();
+      }
+      catch (...)
+      {
+         wxGetApp().displayErrorMessage(packageError(), true);
+      }
+
+   }
 
 
    void MainFrame::onMenuFileSave(wxCommandEvent&)
@@ -409,7 +421,7 @@ namespace ctb::app
 
          wxFileDialog save_dialog{ this,
                                    constants::FILE_OPEN_COLLECTION_FILTER,
-                                   wxGetApp().getDataFolder(AppFolder::Favorites).generic_string(),
+                                   wxGetApp().settings().getDataFolder(AppFolder::Favorites),
                                    dataset->getCollectionName(),
                                    constants::FILE_COLLECTION_CTBC_FILTER,
                                    wxFD_SAVE | wxFD_OVERWRITE_PROMPT };
@@ -438,7 +450,7 @@ namespace ctb::app
       try
       {
          wxFileDialog open_dialog{
-            this,          constants::FILE_OPEN_COLLECTION_FILTER, wxGetApp().getDataFolder(AppFolder::Favorites).generic_string(),
+            this,          constants::FILE_OPEN_COLLECTION_FILTER, wxGetApp().settings().getDataFolder(AppFolder::Favorites),
             wxEmptyString, constants::FILE_COLLECTION_CTBC_FILTER, wxFD_OPEN | wxFD_FILE_MUST_EXIST
          };
 
@@ -473,7 +485,7 @@ namespace ctb::app
 
       void runAutoExportsForTable(TableId table_id)
       {
-         const auto export_collections_folder = wxGetApp().getDataFolder(AppFolder::Favorites) / "Export Collections";
+         const auto export_collections_folder = wxGetApp().settings().getDataFolder(AppFolder::AutoExport);
          const auto export_collections        = getCollectionsForTable(table_id, export_collections_folder);
 
          DatasetPtr ds{}; // don't load until we're sure we need it.
@@ -532,7 +544,7 @@ namespace ctb::app
             {
 
                // Run export on background thread
-               if (wxGetApp().isAutoExportEnabled() and result.has_value()) runAutoExportsForTable(result->table_id);
+               if (wxGetApp().settings().isAutoExportEnabled() and result.has_value()) runAutoExportsForTable(result->table_id);
 
                // Update ui on main thread
                CallAfter(

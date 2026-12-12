@@ -67,6 +67,7 @@ namespace ctb
       if (fs::exists(file_path) && !overwrite)
          throw Error{ Error::Category::FileError, constants::FMT_ERROR_FILE_ALREADY_EXISTS, file_path.generic_string() };
 
+      // NOLINTNEXTLINE (bugprone-signed-bitwise)
       std::ofstream file{ file_path, ios_base::binary | ios_base::trunc | ios_base::out | ios_base::noreplace };
       if (!file) throw Error{ Error::Category::FileError, constants::FMT_ERROR_FILE_OPEN_FAILED, file_path.generic_string() };
 
@@ -88,8 +89,8 @@ namespace ctb
 
       // use binary mode to keep ofstream from inserting extra carriage returns, since
       // we want to preserve whatever line feeds are already in the file
-      auto file_out = openFile<std::ofstream>(file_path, std::ios_base::out | std::ios_base::binary, _SH_DENYRW);
-      file_out.write(text.data(), std::ssize(text));   // NOLINT(bugprone-suspicious-stringview-data-usage)
+      auto file_out = openFile<std::ofstream>(file_path, std::ios_base::out | std::ios_base::binary, _SH_DENYRW); // NOLINT (bugprone-signed-bitwise)
+      file_out.write(text.data(), std::ssize(text));   // NOLINT (bugprone-suspicious-stringview-data-usage)
    }
 
 

@@ -2,6 +2,8 @@
 
 #include <wx/artprov.h>
 #include <wx/bmpbuttn.h>
+#include <wx/checkbox.h>
+#include <wx/checklst.h>
 #include <wx/filedlg.h>
 #include <wx/radiobox.h>
 #include <wx/radiobut.h>
@@ -12,7 +14,7 @@
 
 namespace ctb::app
 {
-   
+
    ExportDatasetDialog::ExportDatasetDialog(wxWindow* parent, DatasetPtr dataset)
       : wxDialog{
            parent,
@@ -210,7 +212,7 @@ namespace ctb::app
    void ExportDatasetDialog::getTargetFilePath() noexcept(false)
    {
       wxFileName file_name{ m_path_text_ctl->GetValue().Trim() };
-      file_name.MakeAbsolute(wxGetApp().getDataFolder(AppFolder::Exports).generic_string());
+      file_name.MakeAbsolute(wxGetApp().settings().getDataFolder(AppFolder::AutoExport));
 
       if (!file_name.IsOk()) throw ctb::Error{ Error::Category::FileError, "\"{}\" is not a valid path.", file_name.GetFullPath().utf8_string() };
 

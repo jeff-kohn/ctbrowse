@@ -85,7 +85,8 @@ namespace ctb::detail
       /// this is intentionally non-explicit, because callers won't always have the exact
       /// typename easily available.
       template<std::convertible_to<ValueType> T>
-      constexpr PropertyValue(T&& val) : m_val{ std::forward<T>(val) }
+      constexpr PropertyValue(T&& val) : m_val{ std::forward<T>(val) } // NOLINT(cppcoreguidelines-explicit-constructor,google-explicit-constructor)
+
       {}
 
       /// @return whether or not this object contains a 'null' value.

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "App.h"
+#include "app_constants.h"
 
 #include <ctb/CredentialManager.h>
 
@@ -30,4 +30,5 @@ namespace ctb::app
    ///        storage and interactive logon prompting.
    ///
    using CtCredentialManager = CredentialManager<CtCredentialPromptFunc, CtCredentialPersist>;
+
 }   // namespace ctb::app

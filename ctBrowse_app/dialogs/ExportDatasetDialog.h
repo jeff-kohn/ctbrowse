@@ -1,7 +1,7 @@
 /*********************************************************************
  * @file       ExportDatasetDialog.cpp
  *
- * @brief      Implementation for the class TableSyncDialog
+ * @brief      Declaration for the class ExportDatasetDialog
  *
  * @copyright  Copyright © 2025 Jeff Kohn. All rights reserved.
  *********************************************************************/
@@ -13,8 +13,7 @@
 #include <ctb/interfaces/IDataset.h>
 #include <ctb/tables/CtSchema.h>
 #include <ctb/tables/table_data.h>
-#include <wx/checkbox.h>
-#include <wx/checklst.h>
+
 #include <wx/dialog.h>
 
 #include <set>
@@ -33,13 +32,6 @@ namespace ctb::app
    {
    public:
       ExportDatasetDialog(wxWindow* parent, DatasetPtr dataset);
-
-      enum class DataSelection
-      {
-         Filtered,
-         Raw,
-      };
-
 
       template<typename SelfT>
       auto&& exportOptions(this SelfT&& self) noexcept

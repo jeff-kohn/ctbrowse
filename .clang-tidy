@@ -20,7 +20,10 @@ Checks: 'clang-diagnostic-*,cppcoreguidelines-*,modernize-*,cert-*, bugprone-*, 
   -readability-make-member-function-const,
   -readability-use-anyofallof,
   -bugprone-throwing-static-initialization,-cert-err58-cpp,
-  -readability-named-parameter'
+  -readability-named-parameter,
+  -readability-redundant-qualified-alias,
+  -cppcoreguidelines-avoid-do-while,
+  -readability-trailing-comma'
 
 WarningsAsErrors: ''
 

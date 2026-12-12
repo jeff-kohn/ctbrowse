@@ -11,7 +11,7 @@ namespace ctb
       };
 
 
-   }   // namespace detail
+   }   // namespace
 
 
    // clang-format off
