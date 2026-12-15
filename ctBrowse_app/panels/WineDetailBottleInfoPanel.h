@@ -57,7 +57,7 @@ namespace ctb::app
          }
          if (dataset->hasProperty(CtProp::ConsumeNote))
          {
-            top_sizer->Add(ElasticMultiLineTextCtrl::create(this, source, CtProp::ConsumeNote), wxSizerFlags{ 2 }.CenterHorizontal().Expand().TripleBorder());
+            top_sizer->Add(ElasticMultiLineTextCtrl::create(this, source, CtProp::ConsumeNote), wxSizerFlags{ 2 }.Expand().TripleBorder());
          }
       }
    };

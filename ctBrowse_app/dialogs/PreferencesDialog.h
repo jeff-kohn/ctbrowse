@@ -29,28 +29,36 @@ namespace ctb::app
    public:
       PreferencesDialog(wxWindow* parent);
 
-
    private:
       void init();
       void fillCollectionCombo(wxChoice& collection_combolist);
-      void onOkClicked(wxCommandEvent& event);
-      void onOkUpdateUI(wxUpdateUIEvent& event);
-      void onBrowseClicked(wxCommandEvent& event);
+      void onApplyClicked(wxCommandEvent& event);
+      void onApplyUpdateUI(wxUpdateUIEvent& event);
 
+      auto TransferDataFromWindow() -> bool override;
+      auto TransferDataToWindow() -> bool override;
+
+      void applyChanges();
+      void loadSavedPreferences();
+
+      auto changesPending() const -> bool;
 
       struct DataBindings
       {
          uint16_t    default_collection_cmd_id{ CmdId::CMD_COLLECTION_MY_CELLAR };
-         bool        sync_data_on_startup{ false };
-         bool        run_export_after_sync{ false };
          bool        download_labels{ true };
-         std::string label_folder{};
-         std::string web_data_folder{};
-         std::string web_browser_path{};
+         wxFileName  label_folder{};
+         bool        run_export_after_sync{ false };
+         bool        sync_data_on_startup{ false };
+         wxFileName  web_client_data_folder{};
+         wxFileName  web_client_app_path{};
+
+         [[nodiscard]] auto operator<=>(const DataBindings&) const = default;
       };
 
       DataBindings m_current_bindings{};
       DataBindings m_saved_bindings{};
+      wxChoice*    m_collection_combolist{};
    };
 
 }   // namespace ctb::app

@@ -19,8 +19,8 @@ namespace ctb::constants
    inline constexpr const char* CMD_FILE_OPEN_TIP                   = "Open saved collection settings";
    inline constexpr const char* CMD_FILE_SAVE_LBL                   = "&Save Collection...";
    inline constexpr const char* CMD_FILE_SAVE_TIP                   = "Save the current  collection settings to file";
-   inline constexpr const char* CMD_FILE_SETTINGS_LBL               = "&Settings...";
-   inline constexpr const char* CMD_FILE_SETTINGS_TIP               = "Configure app settings";
+   inline constexpr const char* CMD_FILE_PREFERENCES_LBL            = "&Preferences...";
+   inline constexpr const char* CMD_FILE_PREFERENCES_TIP            = "Configure app preferences and settings";
    inline constexpr const char* CMD_EDIT_REFRESH_DATA_LBL           = "&Refresh Collection Data\tCtrl+R";
    inline constexpr const char* CMD_EDIT_REFRESH_DATA_TIP           = "Reload the current collection's data";
    inline constexpr const char* CMD_EDIT_CLEAR_FILTERS_LBL          = "Clear Filters";

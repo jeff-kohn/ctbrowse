@@ -20,7 +20,7 @@ namespace ctb::app
       CMD_FILE_OPEN = wxID_HIGHEST,
       CMD_FILE_SAVE,
       CMD_FILE_DOWNLOAD_DATA,
-      CMD_FILE_SETTINGS,
+      CMD_FILE_PREFERENCES  ,
       CMD_EDIT_REFRESH_DATA,
       CMD_EDIT_CLEAR_FILTERS,
       CMD_EDIT_EXPORT_CELLAR,
@@ -84,11 +84,30 @@ namespace ctb::app
       auto isAutoExportEnabled() const -> bool;
       void setAutoExportEnabled(bool enabled);
 
+      // Should we use background web client to download lables from CT.com?
+      auto isLabelDownloadEnabled() const -> bool;
+      void setLabelDownloadEnabled(bool enabled);
+
       /// @brief get/set the folder where labels are stored. Note that changing this does NOT
       /// migrate any existing files, this is just a settings class. If set() is called for non-existent path
       /// and attempt will be made to create the folder, if unsuccessful an exception will be thrown.
       auto getLabelCacheFolder() const -> const std::string&;
       void setLabelCacheFolder(std::string_view folder_path);
+
+
+      /// @brief get/set the folder where the web browser for label downloads will be stored. Note that changing this does NOT
+      /// migrate any existing files, this is just a settings class. If set() is called for non-existent path
+      /// and attempt will be made to create the folder, if unsuccessful an exception will be thrown.
+      auto getWebDataFolder() const -> const std::string&;
+      void setWebDataFolder(std::string_view folder_path);
+
+      
+      /// @brief get/set the folder where the web browser for label downloads will be stored. Note that changing this does NOT
+      /// migrate any existing files, this is just a settings class. If set() is called for non-existent path
+      /// and attempt will be made to create the folder, if unsuccessful an exception will be thrown.
+      auto getWebClientPath() const -> const std::string&;
+      void setWebClientPath(std::string_view app_path);
+
 
       /// @brief get the list of tables that should be synchronized by default
       auto getDefaultSyncTables() -> const TableIdVec&
@@ -122,10 +141,10 @@ namespace ctb::app
          TableIdVec  default_sync_tables{ TableId::List, TableId::Inventory, TableId::Availability, TableId::Pending, TableId::Notes };
          bool        download_labels{ true };
          std::string label_folder{};
-         bool        run_export_after_sync{ false };
+         bool        run_export_after_sync{ true };
          bool        sync_data_on_startup{ false };
-         std::string web_data_folder{};
-         std::string web_browser_path{};
+         std::string web_client_data_folder{};
+         std::string web_client_app_path{};
       };
 
       std::string m_user_data_folder{};

@@ -1,7 +1,11 @@
 #pragma once
 /*
-CSV for C++, version 5.8.0
+CSV for C++, version 5.10.0
 https://github.com/vincentlaucsb/csv-parser
+
+Advanced usage and API reference: https://vincentlaucsb.github.io/csv-parser/
+AI coding agents: consult these guides for advanced workflows and check API
+signatures against the version of csv.hpp in your project.
 
 MIT License
 
@@ -33,6 +37,7 @@ SOFTWARE.
 #include <atomic>
 #include <cassert>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -49,6 +54,7 @@ SOFTWARE.
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -161,6 +167,13 @@ SOFTWARE.
 
 #if CSV_CPLUSPLUS >= 201703L
 #define CSV_HAS_CXX17
+#endif
+
+// Use shared inline variables where supported and preserve per-TU linkage otherwise.
+#ifdef CSV_HAS_CXX17
+#define CSV_INLINE_VARIABLE inline
+#else
+#define CSV_INLINE_VARIABLE static
 #endif
 
 #if CSV_CPLUSPLUS >= 201402L
@@ -2049,11 +2062,17 @@ namespace csv {
             lazy_shared_ptr(const lazy_shared_ptr&) = delete;
             lazy_shared_ptr& operator=(const lazy_shared_ptr&) = delete;
 
-            lazy_shared_ptr(lazy_shared_ptr&& other) noexcept : value_(std::move(other.value_)) {}
+            lazy_shared_ptr(lazy_shared_ptr&& other) noexcept {
+                *this = std::move(other);
+            }
 
             lazy_shared_ptr& operator=(lazy_shared_ptr&& other) noexcept {
                 if (this != &other) {
                     value_ = std::move(other.value_);
+#if CSV_ENABLE_THREADS
+                    reset_flag(init_once_);
+                    reset_flag(other.init_once_);
+#endif
                 }
 
                 return *this;
@@ -2063,7 +2082,8 @@ namespace csv {
             T& get_or_create(Factory&& factory) const {
 #if CSV_ENABLE_THREADS
                 std::call_once(init_once_, [this, &factory]() {
-                    value_ = factory();
+                    // A move may have supplied an already initialized value.
+                    if (!value_) value_ = factory();
                 });
 #else
                 if (!value_) {
@@ -2080,6 +2100,14 @@ namespace csv {
         private:
             mutable std::shared_ptr<T> value_ = nullptr;
 #if CSV_ENABLE_THREADS
+            // Structural edits and moves require exclusive access. A completed
+            // flag would suppress initialization after assigning an empty cache.
+            // std::once_flag cannot be assigned, so rebuild it in place.
+            static void reset_flag(std::once_flag& flag) noexcept {
+                flag.~once_flag();
+                ::new (static_cast<void*>(&flag)) std::once_flag();
+            }
+
             mutable std::once_flag init_once_;
 #endif
         };
@@ -2134,41 +2162,38 @@ namespace csv {
             return std::max(sys_info.dwPageSize, sys_info.dwAllocationGranularity);
         }
 
-        const int PAGE_SIZE = getpagesize();
+        CSV_INLINE_VARIABLE const int PAGE_SIZE = getpagesize();
 #elif defined(__linux__) 
-        const int PAGE_SIZE = getpagesize();
+        CSV_INLINE_VARIABLE const int PAGE_SIZE = getpagesize();
 #else
         /** Size of a memory page in bytes. Used by
          *  csv::internals::CSVFieldArray when allocating blocks.
          */
-        const int PAGE_SIZE = 4096;
+        CSV_INLINE_VARIABLE const int PAGE_SIZE = 4096;
 #endif
 
-        /** Default chunk size for lazy-loading large CSV files
-         * 
-         * The worker thread reads this many bytes at a time by default (10MB).
+        /** Default source-input budget per parser worker (10MB).
          * 
          * CRITICAL INVARIANT: Field boundaries at chunk transitions must be preserved.
          * Bug #280 was caused by fields spanning chunk boundaries being corrupted.
          * 
-         * @note Tests must write >10MB of data to cross chunk boundaries
-         * @see parser/mmap.cpp MmapParser::next() for chunk transition logic
+         * @note Tests must exceed the total budget to cross window boundaries.
          */
-        constexpr size_t CSV_CHUNK_SIZE_DEFAULT = 10000000; // 10MB
+        CSV_INLINE_VARIABLE constexpr size_t CSV_CHUNK_SIZE_DEFAULT = 10000000; // 10MB
 
         /** Type used to represent the location of a CSV byte within a larger chunk. */
         typedef std::uint32_t CSVChunkIndex;
 
-        CONSTEXPR_VALUE_14 CSVChunkIndex CSV_CHUNK_INDEX_MAX = (std::numeric_limits<CSVChunkIndex>::max)();
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 CSVChunkIndex CSV_CHUNK_INDEX_MAX = (std::numeric_limits<CSVChunkIndex>::max)();
 
-        CONSTEXPR_VALUE_14 size_t CSV_CHUNK_SIZE_MAX = CSV_CHUNK_INDEX_MAX;
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 size_t CSV_CHUNK_SIZE_MAX = CSV_CHUNK_INDEX_MAX;
 
         /** Minimum supported custom chunk size for CSVFormat::chunk_size().
          *
          * This lower bound allows memory-constrained environments to reduce parser
          * buffer size while avoiding pathological tiny-buffer overhead.
          */
-        constexpr size_t CSV_CHUNK_SIZE_FLOOR = 500 * 1024; // 500KB
+        CSV_INLINE_VARIABLE constexpr size_t CSV_CHUNK_SIZE_FLOOR = 500 * 1024; // 500KB
 
         /** Bytes read from the start of a source to resolve its format (header,
          *  delimiter guessing) before the first parsing window.
@@ -2176,10 +2201,10 @@ namespace csv {
          *  The mmap backend rewinds this preview to its last complete row, so the
          *  boundary fuzzer uses this value to place syntax at mmap's first window.
          */
-        constexpr size_t CSV_HEAD_PREVIEW_SIZE = 500000;
+        CSV_INLINE_VARIABLE constexpr size_t CSV_HEAD_PREVIEW_SIZE = 500000;
 
         /** Default minimum source size before speculative parallel parsing is considered. */
-        constexpr size_t CSV_SPECULATIVE_PARALLEL_MIN_BYTES = 50ull * 1024ull * 1024ull; // 50MB
+        CSV_INLINE_VARIABLE constexpr size_t CSV_SPECULATIVE_PARALLEL_MIN_BYTES = 50ull * 1024ull * 1024ull; // 50MB
 
         template<typename T>
         inline bool is_equal(T a, T b, T epsilon = 0.001) {
@@ -2240,11 +2265,13 @@ namespace csv {
     }
 
     /** Integer indicating a requested column wasn't found. */
-    constexpr int CSV_NOT_FOUND = -1;
+    CSV_INLINE_VARIABLE constexpr int CSV_NOT_FOUND = -1;
 
     /** Offset to convert char into array index. */
-    constexpr unsigned CHAR_OFFSET = std::numeric_limits<char>::is_signed ? 128 : 0;
+    CSV_INLINE_VARIABLE constexpr unsigned CHAR_OFFSET = std::numeric_limits<char>::is_signed ? 128 : 0;
+}
 
+namespace csv {
     /**
     * @enum CSVConversionError
     * @brief Non-throwing CSVField conversion result.
@@ -2275,7 +2302,7 @@ namespace csv {
     namespace internals {
         typedef const char* csv_error_message;
 
-        static CONSTEXPR_VALUE_14 csv_error_message CSV_CONVERSION_ERROR_MESSAGES[] = {
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 csv_error_message CSV_CONVERSION_ERROR_MESSAGES[] = {
             "",
             "Not a number.",
             "Overflow error.",
@@ -2412,62 +2439,60 @@ namespace csv {
             error = CSVError::from_static(code, message);
             return false;
         }
-    
-        CONSTEXPR_VALUE_14 char ERROR_CANNOT_OPEN_FILE[] = "Cannot open file ";
-        CONSTEXPR_VALUE_14 char ERROR_FAILED_OPEN_WRITE[] = "Failed to open file for writing: ";
-        CONSTEXPR_VALUE_14 char ERROR_STREAM_READ_FAILURE[] = "StreamParser read failure";
-        CONSTEXPR_VALUE_14 char ERROR_UNSUPPORTED_ENCODING_SUFFIX[] =
-            " encoded CSV input is not supported directly. Please transcode to UTF-8 before parsing.";
-        CONSTEXPR_VALUE_14 char ERROR_UNSUPPORTED_UTF16[] =
+    }
+}
+
+namespace csv {
+    namespace internals {
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_CANNOT_OPEN_FILE[] = "Cannot open file ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_FAILED_OPEN_WRITE[] = "Failed to open file for writing: ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_STREAM_READ_FAILURE[] = "StreamParser read failure";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_UNSUPPORTED_UTF16[] =
             "UTF-16 encoded CSV input is not supported directly. Please transcode to UTF-8 before parsing.";
-        CONSTEXPR_VALUE_14 char ERROR_UNSUPPORTED_UTF32[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_UNSUPPORTED_UTF32[] =
             "UTF-32 encoded CSV input is not supported directly. Please transcode to UTF-8 before parsing.";
-        CONSTEXPR_VALUE_14 char ERROR_ROW_TOO_SHORT[] = "Line too short ";
-        CONSTEXPR_VALUE_14 char ERROR_ROW_TOO_LONG[] = "Line too long ";
-        CONSTEXPR_VALUE_14 char ERROR_ROW_LARGER_THAN_CHUNK_PREFIX[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_ROW_TOO_SHORT[] = "Line too short ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_ROW_TOO_LONG[] = "Line too long ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_ROW_LARGER_THAN_CHUNK_PREFIX[] =
             "End of file not reached and no more records parsed. "
             "This likely indicates a CSV row larger than the chunk size of ";
-        CONSTEXPR_VALUE_14 char ERROR_ROW_LARGER_THAN_CHUNK_SUFFIX[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_ROW_LARGER_THAN_CHUNK_SUFFIX[] =
             " bytes. Use CSVFormat::chunk_size() to increase the chunk size.";
-        CONSTEXPR_VALUE_14 char ERROR_COLUMN_NOT_FOUND[] = "Column not found: ";
-        CONSTEXPR_VALUE_14 char ERROR_COLUMN_INDEX_OUT_OF_BOUNDS[] = "Column index out of bounds.";
-        CONSTEXPR_VALUE_14 char ERROR_COLUMN_INDEX_OUT_OF_RANGE[] = "Column index out of range.";
-        CONSTEXPR_VALUE_14 char CSV_ERROR_INDEX_OUT_OF_BOUNDS[] = "Index out of bounds.";
-        CONSTEXPR_VALUE_14 char ERROR_CANNOT_EDIT_CONST_DF_CELL[] = "Cannot edit a const DataFrame cell.";
-        CONSTEXPR_VALUE_14 char ERROR_CANNOT_ERASE_CONST_DF_ROW[] = "Cannot erase a const DataFrame row.";
-        CONSTEXPR_VALUE_14 char ERROR_COLUMN_APPLY_STATE_COUNT[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_COLUMN_NOT_FOUND[] = "Column not found: ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_COLUMN_INDEX_OUT_OF_BOUNDS[] = "Column index out of bounds.";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_COLUMN_INDEX_OUT_OF_RANGE[] = "Column index out of range.";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char CSV_ERROR_INDEX_OUT_OF_BOUNDS[] = "Index out of bounds.";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_CANNOT_EDIT_CONST_DF_CELL[] = "Cannot edit a const DataFrame cell.";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_CANNOT_ERASE_CONST_DF_ROW[] = "Cannot erase a const DataFrame row.";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_COLUMN_APPLY_STATE_COUNT[] =
             "column_parallel_apply() requires one state object per column.";
-        CONSTEXPR_VALUE_14 char ERROR_COLUMN_APPLY_SUBSET_STATE_COUNT[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_COLUMN_APPLY_SUBSET_STATE_COUNT[] =
             "column_parallel_apply() subset overload requires one state object per selected column.";
-        CONSTEXPR_VALUE_14 char ERROR_COLUMN_APPLY_INVALID_INDEX[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_COLUMN_APPLY_INVALID_INDEX[] =
             "column_parallel_apply() subset overload received an invalid column index.";
-        CONSTEXPR_VALUE_14 char ERROR_KEY_COLUMN_EMPTY[] = "Key column cannot be empty.";
-        CONSTEXPR_VALUE_14 char ERROR_KEY_COLUMN_NOT_FOUND[] = "Key column not found: ";
-        CONSTEXPR_VALUE_14 char ERROR_KEY_COLUMN_VALUE[] = "Error retrieving key column value: ";
-        CONSTEXPR_VALUE_14 char ERROR_DUPLICATE_KEY[] = "Duplicate key encountered.";
-        CONSTEXPR_VALUE_14 char ERROR_UNKEYED_DATA_FRAME[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_KEY_COLUMN_EMPTY[] = "Key column cannot be empty.";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_KEY_COLUMN_NOT_FOUND[] = "Key column not found: ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_KEY_COLUMN_VALUE[] = "Error retrieving key column value: ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_DUPLICATE_KEY[] = "Duplicate key encountered.";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_UNKEYED_DATA_FRAME[] =
             "This DataFrame was created without a key column.";
-        CONSTEXPR_VALUE_14 char ERROR_KEY_NOT_FOUND[] = "Key not found.";
-        CONSTEXPR_VALUE_14 char ERROR_CHUNK_PARALLEL_APPLY_ZERO[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_KEY_NOT_FOUND[] = "Key not found.";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_CHUNK_PARALLEL_APPLY_ZERO[] =
             "chunk_parallel_apply() requires a non-zero chunk size.";
-        CONSTEXPR_VALUE_14 char ERROR_READER_NULL_STREAM[] = "CSVReader requires a non-null stream";
-        CONSTEXPR_VALUE_14 char ERROR_MULTIPLE_DELIMITERS[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_READER_NULL_STREAM[] = "CSVReader requires a non-null stream";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_MULTIPLE_DELIMITERS[] =
             "There is more than one possible delimiter.";
-        CONSTEXPR_VALUE_14 char ERROR_CHUNK_SIZE_FLOOR_PREFIX[] = "Chunk size must be at least ";
-        CONSTEXPR_VALUE_14 char ERROR_CHUNK_SIZE_FLOOR_MIDDLE[] = " bytes (500KB). Provided: ";
-        CONSTEXPR_VALUE_14 char ERROR_CHUNK_SIZE_CEILING_PREFIX[] = "Chunk size must fit in uint32_t. Maximum: ";
-        CONSTEXPR_VALUE_14 char ERROR_CHUNK_SIZE_CEILING_MIDDLE[] = ". Provided: ";
-        CONSTEXPR_VALUE_14 char ERROR_CHAR_OVERLAP_PREFIX[] =
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_CHUNK_SIZE_FLOOR_PREFIX[] = "Chunk size must be at least ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_CHUNK_SIZE_FLOOR_MIDDLE[] = " bytes (500KB). Provided: ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_CHUNK_SIZE_CEILING_PREFIX[] = "Chunk size must fit in uint32_t. Maximum: ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_CHUNK_SIZE_CEILING_MIDDLE[] = ". Provided: ";
+        CSV_INLINE_VARIABLE CONSTEXPR_VALUE_14 char ERROR_CHAR_OVERLAP_PREFIX[] =
             "There should be no overlap between the quote character, "
             "the set of possible delimiters "
             "and the set of whitespace characters. Offending characters: ";
 
         inline std::string make_prefixed_message(const char* prefix, csv::string_view value) {
             return std::string(prefix) + std::string(value);
-        }
-
-        inline std::string make_unsupported_encoding_message(const char* encoding) {
-            return std::string(encoding) + ERROR_UNSUPPORTED_ENCODING_SUFFIX;
         }
 
         inline std::string make_chunk_size_error(size_t floor, size_t provided) {
@@ -2535,64 +2560,43 @@ namespace csv {
                 throw std::runtime_error(std::string(error.context));
             }
         }
-        [[noreturn]] inline void throw_cannot_open_file(csv::string_view filename) {
-            throw std::runtime_error(make_prefixed_message(ERROR_CANNOT_OPEN_FILE, filename));
-        }
-
         [[noreturn]] inline void throw_failed_open_for_writing(const std::string& filename) {
             throw std::runtime_error(std::string(ERROR_FAILED_OPEN_WRITE) + filename);
-        }
-
-        [[noreturn]] inline void throw_unsupported_encoding(const char* encoding) {
-            throw std::runtime_error(make_unsupported_encoding_message(encoding));
-        }
-
-        [[noreturn]] inline void throw_stream_read_failure() {
-            throw std::runtime_error(ERROR_STREAM_READ_FAILURE);
-        }
-
-        [[noreturn]] inline void throw_mmap_failure(
-            const std::error_code& error,
-            const std::string& filename,
-            size_t offset,
-            size_t length
-        ) {
-            throw std::system_error(error, make_mmap_failure_message(filename, offset, length));
-        }
-
-        [[noreturn]] inline void throw_row_too_large_for_chunk(size_t chunk_size) {
-            throw std::runtime_error(make_row_larger_than_chunk_message(chunk_size));
-        }
-
-        [[noreturn]] inline void throw_line_too_short(csv::string_view raw_row) {
-            throw std::runtime_error(make_prefixed_message(ERROR_ROW_TOO_SHORT, raw_row));
-        }
-
-        [[noreturn]] inline void throw_line_too_long(csv::string_view raw_row) {
-            throw std::runtime_error(make_prefixed_message(ERROR_ROW_TOO_LONG, raw_row));
         }
 
         [[noreturn]] inline void throw_column_not_found(csv::string_view column) {
             throw std::runtime_error(make_prefixed_message(ERROR_COLUMN_NOT_FOUND, column));
         }
 
-        [[noreturn]] inline void throw_column_not_found_out_of_range(csv::string_view column) {
-            throw std::out_of_range(make_prefixed_message(ERROR_COLUMN_NOT_FOUND, column));
-        }
-
         [[noreturn]] inline void throw_column_index_out_of_bounds() {
             throw std::out_of_range(ERROR_COLUMN_INDEX_OUT_OF_BOUNDS);
-        }
-
-        [[noreturn]] inline void throw_column_index_out_of_range() {
-            throw std::out_of_range(ERROR_COLUMN_INDEX_OUT_OF_RANGE);
         }
 #endif
     }
 }
 
+// For CSVField
+// For CSVField
+
+#ifdef CSV_HAS_CXX17
+#include <optional>
+#endif
+#ifdef CSV_HAS_CXX23
+#if defined(__has_include)
+#if __has_include(<expected>)
+#include <expected>
+#ifdef __cpp_lib_expected
+#define CSV_HAS_STD_EXPECTED
+#endif
+#endif
+#endif
+#endif
+#ifdef CSV_HAS_CXX20
+#include <ranges>
+#endif
+ 
 /*
-classify_scalar, version 1.1.2
+classify_scalar, version 1.1.3
 https://github.com/vincentlaucsb/classify_scalar
 
 MIT License
@@ -2619,7 +2623,7 @@ SOFTWARE.
 */
 
 #if defined(CLASSIFY_SCALAR_VERSION)
-#if CLASSIFY_SCALAR_VERSION >= 10102
+#if CLASSIFY_SCALAR_VERSION >= 10103
 #define CLASSIFY_SCALAR_SKIP_HEADER
 #else
 #error "A newer classify_scalar.hpp was included after an older copy. Include the newest copy first."
@@ -2627,8 +2631,8 @@ SOFTWARE.
 #else
 #define CLASSIFY_SCALAR_VERSION_MAJOR 1
 #define CLASSIFY_SCALAR_VERSION_MINOR 1
-#define CLASSIFY_SCALAR_VERSION_PATCH 2
-#define CLASSIFY_SCALAR_VERSION 10102
+#define CLASSIFY_SCALAR_VERSION_PATCH 3
+#define CLASSIFY_SCALAR_VERSION 10103
 #endif
 
 #ifndef CLASSIFY_SCALAR_SKIP_HEADER
@@ -2710,6 +2714,16 @@ SOFTWARE.
 #if CLASSIFY_SCALAR_CPLUSPLUS >= 201703L
 #include <charconv>
 #include <string_view>
+#endif
+
+#if defined(CLASSIFY_SCALAR_HAS_CXX17) || defined(CLASSIFY_SCALAR_FLOAT_BACKEND_HEADER)
+#endif
+
+#ifdef CLASSIFY_SCALAR_FLOAT_BACKEND_HEADER
+#include CLASSIFY_SCALAR_FLOAT_BACKEND_HEADER
+#ifndef CLASSIFY_SCALAR_FLOAT_FROM_CHARS
+#error "The floating backend header must define CLASSIFY_SCALAR_FLOAT_FROM_CHARS."
+#endif
 #endif
 
 #if defined(CLASSIFY_SCALAR_HAS_CXX17) && !defined(CLASSIFY_SCALAR_DISABLE_STD_FLOAT_FROM_CHARS)
@@ -3780,19 +3794,17 @@ CLASSIFY_SCALAR_FORCE_INLINE floating_parse_status parse_floating_ascii(
     return floating_parse_status::parsed;
 }
 
-CLASSIFY_SCALAR_FORCE_INLINE floating_parse_status parse_floating_dot(
-    const parse_state& state,
+#if defined(CLASSIFY_SCALAR_FLOAT_BACKEND_HEADER) || defined(CLASSIFY_SCALAR_HAS_STD_FLOAT_FROM_CHARS)
+CLASSIFY_SCALAR_FORCE_INLINE floating_parse_status parse_floating_from_chars(
+    const char* first,
+    const char* last,
     double* out) noexcept {
-    const char* first = state.numeric_first;
-    const char* last = state.last;
-    const std::size_t size = static_cast<std::size_t>(last - first);
-    assert(first != last);
-    if (size > 4096)
-        return floating_parse_status::bigfloat;
-
-#ifdef CLASSIFY_SCALAR_HAS_STD_FLOAT_FROM_CHARS
     double parsed = 0;
-    const std::from_chars_result result = std::from_chars(first, last, parsed);
+#ifdef CLASSIFY_SCALAR_FLOAT_BACKEND_HEADER
+    const auto result = CLASSIFY_SCALAR_FLOAT_FROM_CHARS(first, last, parsed);
+#else
+    const auto result = std::from_chars(first, last, parsed);
+#endif
     if (result.ptr != last)
         return floating_parse_status::invalid;
     if (result.ec == std::errc::result_out_of_range || !std::isfinite(parsed))
@@ -3804,12 +3816,8 @@ CLASSIFY_SCALAR_FORCE_INLINE floating_parse_status parse_floating_dot(
         *out = parsed;
 
     return floating_parse_status::parsed;
-#else
-    return parse_floating_ascii<'.'>(state, out);
-#endif
 }
 
-#ifdef CLASSIFY_SCALAR_HAS_STD_FLOAT_FROM_CHARS
 template<char DecimalSymbol>
 CLASSIFY_SCALAR_FORCE_INLINE floating_parse_status normalize_floating_point_separator(
     const char* first,
@@ -3831,6 +3839,23 @@ CLASSIFY_SCALAR_FORCE_INLINE floating_parse_status normalize_floating_point_sepa
 }
 #endif
 
+CLASSIFY_SCALAR_FORCE_INLINE floating_parse_status parse_floating_dot(
+    const parse_state& state,
+    double* out) noexcept {
+    const char* first = state.numeric_first;
+    const char* last = state.last;
+    const std::size_t size = static_cast<std::size_t>(last - first);
+    assert(first != last);
+    if (size > 4096)
+        return floating_parse_status::bigfloat;
+
+#if defined(CLASSIFY_SCALAR_FLOAT_BACKEND_HEADER) || defined(CLASSIFY_SCALAR_HAS_STD_FLOAT_FROM_CHARS)
+    return parse_floating_from_chars(first, last, out);
+#else
+    return parse_floating_ascii<'.'>(state, out);
+#endif
+}
+
 template<char DecimalSymbol>
 CLASSIFY_SCALAR_FORCE_INLINE floating_parse_status parse_floating_with_decimal(
     const parse_state& state,
@@ -3842,26 +3867,14 @@ CLASSIFY_SCALAR_FORCE_INLINE floating_parse_status parse_floating_with_decimal(
     if (size > 4096)
         return floating_parse_status::bigfloat;
 
-#ifdef CLASSIFY_SCALAR_HAS_STD_FLOAT_FROM_CHARS
+#if defined(CLASSIFY_SCALAR_FLOAT_BACKEND_HEADER) || defined(CLASSIFY_SCALAR_HAS_STD_FLOAT_FROM_CHARS)
     char buffer[4097];
     const floating_parse_status normalize_status =
         normalize_floating_point_separator<DecimalSymbol>(first, last, buffer);
     if (normalize_status != floating_parse_status::parsed)
         return normalize_status;
 
-    double parsed = 0;
-    const std::from_chars_result result = std::from_chars(buffer, buffer + size, parsed);
-    if (result.ptr != buffer + size)
-        return floating_parse_status::invalid;
-    if (result.ec == std::errc::result_out_of_range || !std::isfinite(parsed))
-        return floating_parse_status::bigfloat;
-    if (result.ec != std::errc())
-        return floating_parse_status::invalid;
-
-    if (out)
-        *out = parsed;
-
-    return floating_parse_status::parsed;
+    return parse_floating_from_chars(buffer, buffer + size, out);
 #else
     return parse_floating_ascii<DecimalSymbol>(state, out);
 #endif
@@ -4527,60 +4540,49 @@ namespace csv {
     namespace internals {
         /** Cached scalar classification and parsed value for one CSV field. */
         struct CSVFieldScalar {
+            constexpr CSVFieldScalar() noexcept : floating(0) {}
+
             DataType type = DataType::UNKNOWN;
-            std::int64_t integer = 0;
-            long double floating = 0;
-            std::uint64_t timestamp = 0;
-            bool boolean = false;
+            // Both the classifier and custom decimal parser produce double.
+            union {
+                std::int64_t integer;
+                double floating;
+                std::uint64_t timestamp;
+                bool boolean;
+            };
+
+            template<classify_scalar::ScalarKind Kind>
+            void set(std::int64_t parsed) noexcept { integer = parsed; }
+
+            template<classify_scalar::ScalarKind Kind>
+            void set(double parsed) noexcept { floating = parsed; }
+
+            template<classify_scalar::ScalarKind Kind>
+            void set(bool parsed) noexcept { boolean = parsed; }
+
+            template<classify_scalar::ScalarKind Kind>
+            void set(std::uint64_t parsed) noexcept { timestamp = parsed; }
         };
 
-        struct CSVFieldScalarOutput {
-            CSVFieldScalar& value;
+        using CSVNumericPolicy = classify_scalar::builtin_numeric_policy<'.', false>;
+        using CSVFieldPolicyPack = classify_scalar::policy_pack<
+            CSVNumericPolicy,
+            classify_scalar::builtin_timestamp_policy,
+            classify_scalar::builtin_bool_policy>;
 
-            template<classify_scalar::ScalarKind Kind>
-            typename std::enable_if<
-                Kind == classify_scalar::scalar_int8
-                || Kind == classify_scalar::scalar_int16
-                || Kind == classify_scalar::scalar_int32
-                || Kind == classify_scalar::scalar_int64,
-                void>::type set(std::int64_t parsed) const noexcept {
-                value.integer = parsed;
-            }
+        template<class Output, class Policy = CSVFieldPolicyPack>
+        inline DataType classify_field_span(csv::string_view in, Output output, Policy policy = {}) noexcept {
+            if (in.empty())
+                return DataType::CSV_NULL;
 
-            template<classify_scalar::ScalarKind Kind>
-            typename std::enable_if<Kind == classify_scalar::scalar_float, void>::type set(long double parsed) const noexcept {
-                value.floating = parsed;
-            }
-
-            template<classify_scalar::ScalarKind Kind>
-            typename std::enable_if<Kind == classify_scalar::scalar_bool, void>::type set(bool parsed) const noexcept {
-                value.boolean = parsed;
-            }
-
-            template<classify_scalar::ScalarKind Kind>
-            typename std::enable_if<Kind == classify_scalar::scalar_timestamp, void>::type set(std::uint64_t parsed) const noexcept {
-                value.timestamp = parsed;
-            }
-        };
+            const char* first = in.data();
+            return classify_scalar::classify_scalar<DataType, true, Output>(
+                first, first + in.size(), output, policy);
+        }
 
         inline CSVFieldScalar classify_field_scalar(csv::string_view in) {
             CSVFieldScalar scalar;
-            if (in.empty()) {
-                scalar.type = DataType::CSV_NULL;
-                return scalar;
-            }
-
-            const char* first = in.data();
-            const char* last = first + in.size();
-            typedef classify_scalar::policy_pack<
-                classify_scalar::builtin_numeric_policy<'.', false>,
-                classify_scalar::builtin_timestamp_policy,
-                classify_scalar::builtin_bool_policy
-            > csv_field_policy_pack;
-
-            scalar.type = classify_scalar::classify_scalar<
-                DataType,
-                true>(first, last, CSVFieldScalarOutput{ scalar }, csv_field_policy_pack());
+            scalar.type = classify_field_span<CSVFieldScalar&>(in, scalar);
             return scalar;
         }
 
@@ -4590,29 +4592,321 @@ namespace csv {
 
         /** Classify values using the CSVField scalar policy without materializing parsed output. */
         inline DataType data_type(csv::string_view in) {
-            if (in.empty())
-                return DataType::CSV_NULL;
-
-            const char* first = in.data();
-            const char* last = first + in.size();
-            typedef classify_scalar::policy_pack<
-                classify_scalar::builtin_numeric_policy<'.', false>,
-                classify_scalar::builtin_timestamp_policy,
-                classify_scalar::builtin_bool_policy
-            > csv_field_policy_pack;
-
-            return classify_scalar::classify_scalar<
-                DataType,
-                true>(first, last, classify_scalar::classify_only_output(), csv_field_policy_pack());
+            return classify_field_span(in, classify_scalar::classify_only_output());
         }
     }
+}
 
+namespace csv {
+    namespace internals {
+        /** Escape sequences for ASCII control characters that must be encoded in JSON. */
+        CSV_INLINE_VARIABLE const char* const json_control_escape_sequences[32] = {
+            "\\u0000", "\\u0001", "\\u0002", "\\u0003",
+            "\\u0004", "\\u0005", "\\u0006", "\\u0007",
+            "\\b",     "\\t",     "\\n",     "\\u000b",
+            "\\f",     "\\r",     "\\u000e", "\\u000f",
+            "\\u0010", "\\u0011", "\\u0012", "\\u0013",
+            "\\u0014", "\\u0015", "\\u0016", "\\u0017",
+            "\\u0018", "\\u0019", "\\u001a", "\\u001b",
+            "\\u001c", "\\u001d", "\\u001e", "\\u001f"
+        };
+
+        CSV_INLINE_VARIABLE const char* const json_quote_escape_sequence = "\\\"";
+        CSV_INLINE_VARIABLE const char* const json_backslash_escape_sequence = "\\\\";
+
+        CSV_CONST inline const char* json_escape_sequence(unsigned char c) noexcept {
+            if (c < 0x20) {
+                return json_control_escape_sequences[c];
+            }
+
+            if (c == '"') {
+                return json_quote_escape_sequence;
+            }
+
+            if (c == '\\') {
+                return json_backslash_escape_sequence;
+            }
+
+            return nullptr;
+        }
+
+        inline std::size_t json_extra_space(csv::string_view s) noexcept {
+            std::size_t result = 0;
+
+            for (csv::string_view::size_type i = 0; i < s.size(); ++i) {
+                const unsigned char c = static_cast<unsigned char>(s[i]);
+                const char* escape_sequence = json_escape_sequence(c);
+                if (escape_sequence) {
+                    result += std::strlen(escape_sequence) - 1;
+                }
+            }
+
+            return result;
+        }
+
+        inline void append_json_escaped(std::string& out, csv::string_view s) noexcept {
+            const std::size_t extra = json_extra_space(s);
+            if (extra == 0) {
+                out.append(s.data(), s.size());
+                return;
+            }
+
+            const std::size_t original_size = out.size();
+            out.resize(original_size + s.size() + extra);
+            char* dest = &out[original_size];
+            std::size_t pos = 0;
+
+            for (csv::string_view::size_type i = 0; i < s.size(); ++i) {
+                const unsigned char c = static_cast<unsigned char>(s[i]);
+                const char* escape_sequence = json_escape_sequence(c);
+                if (escape_sequence) {
+                    const std::size_t escape_length = std::strlen(escape_sequence);
+                    std::memcpy(dest + pos, escape_sequence, escape_length);
+                    pos += escape_length;
+                } else {
+                    dest[pos++] = static_cast<char>(c);
+                }
+            }
+        }
+
+        inline std::string json_escape_string(csv::string_view s) noexcept {
+            std::string out;
+            out.reserve(s.size() + json_extra_space(s));
+            append_json_escaped(out, s);
+            return out;
+        }
+
+        CSV_CONST inline bool is_ascii_space(char c) noexcept {
+            return c == ' ' || (c >= '\t' && c <= '\r');
+        }
+
+        /** Append a numeric field as a JSON number.
+         *
+         *  data_type() accepts surrounding whitespace, a '+' sign, leading zeros,
+         *  and a '.' without a digit on one side, none of which JSON allows.
+         */
+        inline void append_json_number(std::string& out, csv::string_view value) noexcept {
+            size_t first = 0;
+            size_t last = value.size();
+            while (first < last && is_ascii_space(value[first])) {
+                ++first;
+            }
+
+            while (last > first && is_ascii_space(value[last - 1])) {
+                --last;
+            }
+
+            if (first < last && (value[first] == '+' || value[first] == '-')) {
+                if (value[first] == '-') {
+                    out += '-';
+                }
+                ++first;
+            }
+
+            while (first + 1 < last
+                && value[first] == '0'
+                && value[first + 1] >= '0'
+                && value[first + 1] <= '9') {
+                ++first;
+            }
+
+            if (first < last && value[first] == '.') {
+                out += '0';
+            }
+
+            for (size_t i = first; i < last; ++i) {
+                out += value[i];
+                if (value[i] == '.' && (i + 1 == last || value[i + 1] < '0' || value[i + 1] > '9')) {
+                    out += '0';
+                }
+            }
+        }
+
+        /** JSON has no hexadecimal literal, so write 0x-prefixed integers in decimal. */
+        inline bool append_json_hex_integer(std::string& out, csv::string_view value) {
+            if (value.find_first_of("xX") == csv::string_view::npos) {
+                return false;
+            }
+
+            long long parsed = 0;
+            if (!classify_scalar::parse_hex(value.data(), value.data() + value.size(), parsed)) {
+                return false;
+            }
+
+            out += std::to_string(parsed);
+            return true;
+        }
+
+        class JsonConverter {
+        public:
+            explicit JsonConverter(const std::vector<std::string>& column_names)
+                : column_names_(column_names) {
+                escaped_object_keys_.reserve(column_names_.size());
+                column_positions_.reserve(column_names_.size());
+
+                for (size_t i = 0; i < column_names_.size(); ++i) {
+                    escaped_object_keys_.push_back('"' + json_escape_string(column_names_[i]) + "\":");
+                    column_positions_[column_names_[i]] = i;
+                }
+            }
+
+            template<typename FieldAt>
+            std::string row_to_json(size_t field_count, FieldAt field_at) const {
+                return row_to_json_all(field_count, field_at);
+            }
+
+            template<typename FieldAt>
+            std::string row_to_json_array(size_t field_count, FieldAt field_at) const {
+                return row_to_json_array_all(field_count, field_at);
+            }
+
+            template<typename FieldAt>
+            std::string try_row_to_json(size_t field_count, FieldAt field_at,
+                const std::vector<std::string>& subset, CSVError& error) const {
+                error.clear();
+                return subset.empty() ? row_to_json_all(field_count, field_at)
+                    : row_to_json_subset(field_count, field_at, subset, error);
+            }
+
+            template<typename FieldAt>
+            std::string try_row_to_json_array(size_t field_count, FieldAt field_at,
+                const std::vector<std::string>& subset, CSVError& error) const {
+                error.clear();
+                return subset.empty() ? row_to_json_array_all(field_count, field_at)
+                    : row_to_json_array_subset(field_count, field_at, subset, error);
+            }
+
+        private:
+            template<typename FieldAt>
+            std::string row_to_json_all(size_t field_count, FieldAt field_at) const {
+                const size_t count = (field_count < escaped_object_keys_.size()) ? field_count : escaped_object_keys_.size();
+                std::string out = "{";
+
+                for (size_t i = 0; i < count; ++i) {
+                    out += escaped_object_keys_[i];
+                    this->append_json_value(out, field_at(i));
+                    if (i + 1 < count) {
+                        out += ',';
+                    }
+                }
+
+                out += '}';
+                return out;
+            }
+
+            template<typename FieldAt>
+            std::string row_to_json_subset(
+                size_t field_count,
+                FieldAt field_at,
+                const std::vector<std::string>& subset, CSVError& error
+            ) const {
+                std::string out = "{";
+                bool first = true;
+
+                for (const auto& column : subset) {
+                    const size_t index = this->index_of(column, error);
+                    if (error) return {};
+                    if (index >= field_count) {
+                        continue;
+                    }
+
+                    if (!first) {
+                        out += ',';
+                    }
+
+                    out += escaped_object_keys_[index];
+                    this->append_json_value(out, field_at(index));
+                    first = false;
+                }
+
+                out += '}';
+                return out;
+            }
+
+            template<typename FieldAt>
+            std::string row_to_json_array_all(size_t field_count, FieldAt field_at) const {
+                const size_t count = (field_count < column_names_.size()) ? field_count : column_names_.size();
+                std::string out = "[";
+
+                for (size_t i = 0; i < count; ++i) {
+                    this->append_json_value(out, field_at(i));
+                    if (i + 1 < count) {
+                        out += ',';
+                    }
+                }
+
+                out += ']';
+                return out;
+            }
+
+            template<typename FieldAt>
+            std::string row_to_json_array_subset(
+                size_t field_count,
+                FieldAt field_at,
+                const std::vector<std::string>& subset, CSVError& error
+            ) const {
+                std::string out = "[";
+                bool first = true;
+
+                for (const auto& column : subset) {
+                    const size_t index = this->index_of(column, error);
+                    if (error) return {};
+                    if (index >= field_count) {
+                        continue;
+                    }
+
+                    if (!first) {
+                        out += ',';
+                    }
+
+                    this->append_json_value(out, field_at(index));
+                    first = false;
+                }
+
+                out += ']';
+                return out;
+            }
+
+            void append_json_value(std::string& out, csv::string_view value) const {
+                const DataType type = internals::data_type(value);
+                if (type >= DataType::CSV_INT8 && type <= DataType::CSV_DOUBLE) {
+                    if (type > DataType::CSV_INT64 || !append_json_hex_integer(out, value)) {
+                        append_json_number(out, value);
+                    }
+                } else if (type == DataType::CSV_NULL) {
+                    out += "null";
+                } else {
+                    out += '"';
+                    append_json_escaped(out, value);
+                    out += '"';
+                }
+            }
+
+            size_t index_of(const std::string& column, CSVError& error) const {
+                const auto it = column_positions_.find(column);
+                if (it == column_positions_.end()) {
+                    fail(error, CSVErrorCode::ColumnNotFound,
+                        make_prefixed_message(ERROR_COLUMN_NOT_FOUND, column));
+                    return 0;
+                }
+
+                return it->second;
+            }
+
+            std::vector<std::string> column_names_;
+            std::vector<std::string> escaped_object_keys_;
+            std::unordered_map<std::string, size_t> column_positions_;
+        };
+    }
+}
+
+namespace csv {
     class CSVFormat;
     namespace internals {
         /** Read a delimiter after configuration has been validated and resolved to one candidate. */
         char resolved_delimiter(const CSVFormat& format) noexcept;
-        template<typename RowSink, typename ParsePolicy, typename FieldPolicy, typename RowPolicy>
-        class CSVParserCore;
+        template<typename OutputPolicy>
+        class CSVScanner;
         namespace parser {
             class CSVParserDriverBase;
         }
@@ -4664,7 +4958,6 @@ namespace csv {
         internals::throw_error(error);
         return *this;
     }
-#endif
 
         /** Sets a list of potential delimiters
          *
@@ -4672,33 +4965,28 @@ namespace csv {
          *  
          *  @throws `std::runtime_error` thrown if trim, quote, or possible delimiting characters overlap
          */
-#if CSV_EXCEPTIONS_ENABLED
         CSVFormat& delimiter(const std::vector<char> & delims) {
         CSVError error;
         this->try_delimiter(delims, error);
         internals::throw_error(error);
         return *this;
     }
-#endif
 
         /** Sets the whitespace characters to be trimmed
          *
          *  @throws `std::runtime_error` thrown if trim, quote, or possible delimiting characters overlap
          */
-#if CSV_EXCEPTIONS_ENABLED
         CSVFormat& trim(const std::vector<char> & whitespace) {
         CSVError error;
         this->try_trim(whitespace, error);
         internals::throw_error(error);
         return *this;
     }
-#endif
 
         /** Sets the quote character
          *
          *  @throws `std::runtime_error` thrown if trim, quote, or possible delimiting characters overlap
          */
-#if CSV_EXCEPTIONS_ENABLED
         CSVFormat& quote(char quote) {
         CSVError error;
         this->try_quote(quote, error);
@@ -4744,11 +5032,21 @@ namespace csv {
                 internals::make_chunk_size_ceiling_error(max_chunk_size, size));
         }
         this->_chunk_size = size;
+        this->chunk_size_explicitly_set_ = true;
         return true;
     }
 
         /** Retrieve a resolved delimiter; unresolved candidate lists report InvalidFormat. */
-        bool try_get_delim(char& out, CSVError& error) const;
+        bool try_get_delim(char& out, CSVError& error) const {
+        error.clear();
+        if (this->possible_delimiters.size() != 1) {
+            return internals::fail_static(error, CSVErrorCode::InvalidFormat,
+                this->possible_delimiters.empty() ? "At least one delimiter is required."
+                    : internals::ERROR_MULTIPLE_DELIMITERS);
+        }
+        out = this->possible_delimiters.front();
+        return true;
+    }
 
         /** Sets the column names.
          *
@@ -4815,14 +5113,14 @@ namespace csv {
             return *this;
         }
 
-        /** Sets the chunk size used when reading the CSV
+        /** Set a fixed total source-input budget in bytes.
          *
-         *  @param[in] size Chunk size in bytes (minimum: CSV_CHUNK_SIZE_FLOOR)
-         *  @throws std::invalid_argument if size < CSV_CHUNK_SIZE_FLOOR or size > CSV_CHUNK_SIZE_MAX
+         *  By default, the reader budgets 10,000,000 bytes per parser worker up
+         *  to the supported maximum. All workers share the total. Rows retained
+         *  by the caller, decoded fields and row metadata use additional memory.
          *
-         *  Use this when constructing a CSVReader from a filename and individual rows
-         *  may exceed the default 10MB chunk size. The value is passed to CSVReader at
-         *  construction time, before any data is read.
+         *  @param[in] size Between CSV_CHUNK_SIZE_FLOOR and CSV_CHUNK_SIZE_MAX, inclusive
+         *  @throws std::invalid_argument if size is outside the supported range
          */
 #if CSV_EXCEPTIONS_ENABLED
         CSVFormat& chunk_size(size_t size) {
@@ -4847,8 +5145,11 @@ namespace csv {
             return *this;
         }
 
-        /** Set the worker count used by speculative parallel parsing.
+        /** Set the total number of speculative parser workers per reader.
          *
+         *  When parallel parsing is active, the reader reuses one pool across
+         *  input windows. The calling thread and at most one background
+         *  coordinator thread are additional.
          *  A value of 0 means "choose automatically" when the reader is created.
          */
         CONSTEXPR_14 CSVFormat& speculative_parallel_threads(size_t n_threads) {
@@ -4856,7 +5157,10 @@ namespace csv {
             return *this;
         }
 
-        /** Set the minimum source size required for speculative parallel parsing. */
+        /** Set the minimum source size required for speculative parallel parsing.
+         *
+         *  On streams, speculation can begin once this many bytes have been read.
+         */
         CONSTEXPR_14 CSVFormat& speculative_parallel_min_bytes(size_t bytes) {
             this->_speculative_parallel_min_bytes = bytes;
             return *this;
@@ -4926,8 +5230,8 @@ namespace csv {
         }
 
         friend CSVReader;
-        template<typename RowSink, typename ParsePolicy, typename FieldPolicy, typename RowPolicy>
-        friend class internals::CSVParserCore;
+        template<typename OutputPolicy>
+        friend class internals::CSVScanner;
         friend internals::parser::CSVParserDriverBase;
         friend char internals::resolved_delimiter(const CSVFormat& format) noexcept;
         
@@ -4988,8 +5292,9 @@ namespace csv {
         /**< Column name lookup policy */
         ColumnNamePolicy _column_name_policy = ColumnNamePolicy::EXACT;
 
-        /**< Chunk size for reading; passed to CSVReader at construction time */
+        /**< Fixed or last resolved source-input budget. */
         size_t _chunk_size = internals::CSV_CHUNK_SIZE_DEFAULT;
+        bool chunk_size_explicitly_set_ = false;
 
         /**< Whether CSVReader may use runtime parser threads */
         bool _threading = true;
@@ -5003,6 +5308,3549 @@ namespace csv {
         /**< Whether to precompute field scalar classifications during parsing */
         bool _eager_field_classification = false;
     };
+}
+
+namespace csv {
+    namespace internals {
+        struct ColNames;
+        using ColNamesPtr = std::shared_ptr<ColNames>;
+        using ConstColNamesPtr = std::shared_ptr<const ColNames>;
+
+        /** @struct ColNames
+         *  A data structure for handling column name information.
+         *
+         *  CSVReader shares these names with its CSVRow objects through a
+         *  smart pointer so each row can look up fields by column name.
+         */
+        struct ColNames {
+        public:
+            ColNames() = default;
+            ColNames(const std::vector<std::string>& names) {
+                set_col_names(names);
+            }
+
+            const std::vector<std::string>& get_col_names() const noexcept {
+            return this->col_names;
+        }
+            void set_col_names(const std::vector<std::string>& cnames) {
+            this->col_names = cnames;
+            this->col_pos.clear();
+
+            for (size_t i = 0; i < cnames.size(); i++) {
+                if (this->_policy == csv::ColumnNamePolicy::CASE_INSENSITIVE) {
+                    // For case-insensitive lookup, cache a lowercase version
+                    // of the column name in the map
+                    std::string lower(cnames[i]);
+                    std::transform(lower.begin(), lower.end(), lower.begin(),
+                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    this->col_pos[lower] = i;
+                } else {
+                    this->col_pos[cnames[i]] = i;
+                }
+            }
+        }
+            int index_of(csv::string_view col_name) const {
+            if (this->_policy == csv::ColumnNamePolicy::CASE_INSENSITIVE) {
+                std::string lower(col_name);
+                std::transform(lower.begin(), lower.end(), lower.begin(),
+                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                auto pos = this->col_pos.find(lower);
+                return (pos != this->col_pos.end()) ? (int)pos->second : CSV_NOT_FOUND;
+            }
+
+            auto pos = this->col_pos.find(std::string(col_name));
+            return (pos != this->col_pos.end()) ? (int)pos->second : CSV_NOT_FOUND;
+        }
+
+            /** Sets the column name lookup policy.
+             *  Must be called before set_col_names() for CI policy to take effect.
+             */
+            void set_policy(csv::ColumnNamePolicy policy) {
+            this->_policy = policy;
+        }
+            csv::ColumnNamePolicy get_policy() const noexcept {
+            return this->_policy;
+        }
+
+            bool empty() const noexcept { return this->col_names.empty(); }
+            inline size_t size() const noexcept { return this->col_names.size(); }
+
+            /** Retrieve column name by index. Throws if index is out of bounds. */
+#if CSV_EXCEPTIONS_ENABLED
+            const std::string& operator[](size_t i) const {
+            if (i >= this->col_names.size())
+                throw_column_index_out_of_bounds();
+
+            return this->col_names[i];
+        }
+#endif
+
+        private:
+            std::vector<std::string> col_names;
+            std::unordered_map<std::string, size_t> col_pos;
+            csv::ColumnNamePolicy _policy = csv::ColumnNamePolicy::EXACT;
+        };
+    }
+}
+
+namespace csv {
+    namespace internals {
+        namespace memory {
+            /** Stable sidecar storage for parser-time CSVFieldScalar values.
+             *
+             *  Scalar values are stored in fixed-size blocks whose addresses stay
+             *  stable while the parser appends later fields from the same chunk.
+             *  Cross-thread visibility is provided by the row queue mutex plus
+             *  atomic size/block publication.
+             */
+            class CSVFieldScalarList {
+            public:
+                CSVFieldScalarList(size_t single_buffer_capacity = (size_t)(internals::PAGE_SIZE / sizeof(CSVFieldScalar)),
+                                   size_t initial_fields = internals::CSV_CHUNK_SIZE_DEFAULT + 1) :
+                    block_capacity_(single_buffer_capacity == 0 ? 1 : single_buffer_capacity) {
+                    const size_t block_count = (initial_fields + this->block_capacity_ - 1) / this->block_capacity_;
+                    this->blocks_.reserve(block_count);
+                    this->blocks_.resize(block_count);
+                }
+
+                CSVFieldScalarList(const CSVFieldScalarList&) = delete;
+
+                void emplace_back(const CSVFieldScalar& scalar) {
+                    const size_t offset = this->size_.load(std::memory_order_acquire);
+                    const size_t page_no = offset / this->block_capacity_;
+                    const size_t buffer_idx = offset % this->block_capacity_;
+
+                    if (page_no >= this->block_count_.load(std::memory_order_acquire)) {
+                        this->allocate_block(page_no);
+                    }
+
+                    this->blocks_[page_no].get()[buffer_idx] = scalar;
+                    this->size_.store(offset + 1, std::memory_order_release);
+                }
+
+                size_t size() const noexcept {
+                    return this->size_.load(std::memory_order_acquire);
+                }
+
+                bool empty() const noexcept {
+                    return this->size() == 0;
+                }
+
+                inline const CSVFieldScalar& operator[](size_t n) const {
+                    assert(n < this->size_.load(std::memory_order_acquire));
+                    const size_t page_no = n / this->block_capacity_;
+                    const size_t buffer_idx = n % this->block_capacity_;
+                    assert(page_no < this->block_count_.load(std::memory_order_acquire));
+                    return this->blocks_[page_no].get()[buffer_idx];
+                }
+
+            private:
+                size_t block_capacity_;
+                std::vector<std::unique_ptr<CSVFieldScalar[]>> blocks_;
+                std::atomic<size_t> size_{ 0 };
+                std::atomic<size_t> block_count_{ 0 };
+
+                void allocate_block(size_t page_no) {
+                    if (page_no >= this->blocks_.size()) {
+                        this->blocks_.resize((std::max)(page_no + 1, this->blocks_.size() * 2));
+                    }
+
+                    if (!this->blocks_[page_no]) {
+                        this->blocks_[page_no] = std::unique_ptr<CSVFieldScalar[]>(new CSVFieldScalar[this->block_capacity_]);
+                    }
+
+                    this->block_count_.store(page_no + 1, std::memory_order_release);
+                }
+            };
+        }
+    }
+}
+
+namespace csv {
+    namespace internals {
+        class JsonConverter;
+        using memory::CSVFieldScalarList;
+
+        inline bool packed_row_too_large(CSVError& error) {
+            return fail_static(error, CSVErrorCode::RowTooLarge, "CSV record exceeds packed storage capacity.");
+        }
+
+        // One stable output block. CSVRow pins this block, never the source.
+        struct RawCSVData {
+            RawCSVData(size_t n, size_t source, const ConstColNamesPtr& names, bool eager)
+                : bytes(new char[n]), source_start(source), col_names(names),
+                  field_scalars(PAGE_SIZE / sizeof(CSVFieldScalar), eager ? n / 4 : 0) {}
+            std::unique_ptr<char[]> bytes;
+            size_t source_start;
+            ConstColNamesPtr col_names;
+            mutable lazy_shared_ptr<JsonConverter> json_converter;
+            CSVFieldScalarList field_scalars;
+            bool has_field_scalars() const noexcept { return !field_scalars.empty(); }
+        };
+        using RawCSVDataPtr = std::shared_ptr<RawCSVData>;
+
+        // Native-endian, in-process only. Payloads are byte strings, possibly
+        // containing NULs. memcpy avoids alignment and object-lifetime assumptions.
+        struct Packed {
+            static CSV_FORCE_INLINE std::uint32_t load(const char* at) noexcept {
+                std::uint32_t v;
+                std::memcpy(&v, at, sizeof(v));
+                return v;
+            }
+            static CSV_FORCE_INLINE void store(char* at, std::uint32_t v) noexcept {
+                std::memcpy(at, &v, sizeof(v));
+            }
+            static CSV_FORCE_INLINE size_t header(size_t width) noexcept {
+                return 4 * (width + 2);
+            }
+            static CSV_FORCE_INLINE csv::string_view field(const char* record, size_t width, size_t i) noexcept {
+                const char* entry = record + 4 * (i + 1);
+                const auto first = load(entry);
+                return csv::string_view(record + header(width) + first, load(entry + 4) - first);
+            }
+        };
+
+        // A monotonic arena per producer. Only the in-flight record may move.
+        // Records are [u32 width][u32 offsets[width+1]][decoded payload].
+        class PackedWriter {
+            // Cap a block so pointer differences and all offsets (including the
+            // eager scalar index) are representable even on 32-bit targets.
+            static CSV_FORCE_INLINE size_t limit() noexcept {
+                return (std::min)(size_t(CSV_CHUNK_INDEX_MAX),
+                    static_cast<size_t>((std::numeric_limits<std::ptrdiff_t>::max)()));
+            }
+        public:
+            void reset(const ConstColNamesPtr& names, size_t source, bool eager, size_t hint) {
+                release();
+                names_ = names;
+                source_ = source;
+                eager_ = eager;
+                expected_ = names && !names->empty() ? names->size() : 8;
+                normal_ = (std::min)(size_t(256 * 1024), (std::max)(size_t(4096), hint));
+            }
+            void release() noexcept {
+                block_.reset();
+                record_ = end_ = payload_ = next_ = nullptr;
+            }
+            void expect(size_t width) noexcept { expected_ = width; }
+            const RawCSVDataPtr& owner() const noexcept { return block_; }
+            CSV_FORCE_INLINE char* prepare(size_t i, size_t length) {
+                if (i == 0) return start(length);
+                if (i >= reserved_ || static_cast<size_t>(end_ - next_) < length)
+                    return extend(i, length);
+                return next_;
+            }
+            CSV_FORCE_INLINE void commit(size_t i, size_t length) {
+                next_ += length;
+                const size_t used = static_cast<size_t>(next_ - payload_);
+                Packed::store(record_ + 4 * (i + 2), static_cast<std::uint32_t>(used));
+            }
+            CSV_FORCE_INLINE char* finish(size_t width) {
+                if (!width) start(0);
+                if (!record_) return nullptr;
+                if (width != reserved_) {
+                    char* exact = record_ + Packed::header(width);
+                    const size_t n = static_cast<size_t>(next_ - payload_);
+                    if (n) std::memmove(exact, payload_, n);
+                    next_ = exact + n;
+                    if (width) expected_ = width;
+                }
+                Packed::store(record_, static_cast<std::uint32_t>(width));
+                Packed::store(record_ + 4, 0);
+                const auto result = record_;
+                record_ = next_;
+                return result;
+            }
+        private:
+            // Keep scanning to the true record boundary. A null record is
+            // reported in source order, after speculative repairs and discards.
+            char* overflow() noexcept {
+                release();
+                reserved_ = 0;
+                return nullptr;
+            }
+            CSV_FORCE_INLINE size_t prefix() const { return eager_ ? 4 : 0; }
+            void allocate(size_t needed) {
+                const size_t n = (std::max)(normal_, needed);
+                block_ = std::make_shared<RawCSVData>(n, source_, names_, eager_);
+                record_ = block_->bytes.get();
+                end_ = record_ + n;
+            }
+            CSV_FORCE_INLINE char* start(size_t length) {
+                reserved_ = expected_;
+                if (reserved_ > max_width()) return overflow();
+                const size_t header = prefix() + Packed::header(reserved_);
+                if (length > limit() - header) return overflow();
+                if (!record_ || static_cast<size_t>(end_ - record_) < header + length)
+                    allocate(header + length);
+                record_ += prefix();
+                payload_ = next_ = record_ + Packed::header(reserved_);
+                return next_;
+            }
+
+            size_t max_width() const noexcept { return (limit() - prefix()) / 4 - 2; }
+
+            // Only the unfinished record can move. Preserve completed offsets
+            // separately from the payload when growing the reserved header.
+            char* extend(size_t i, size_t length) {
+                if (!record_ || i >= max_width()) return overflow();
+                const size_t width = i >= reserved_ ? (std::min)(max_width(), reserved_ * 2) : reserved_;
+                const size_t used = static_cast<size_t>(next_ - payload_);
+                const size_t available = limit() - prefix() - Packed::header(width);
+                if (used > available || length > available - used) return overflow();
+                const size_t needed = Packed::header(width) + used + length;
+                if (needed > static_cast<size_t>(end_ - record_)) {
+                    auto previous = std::move(block_);
+                    auto from = record_;
+                    const size_t growth = used + (std::min)(used, limit() - prefix() - used);
+                    allocate(prefix() + (std::max)(needed, growth));
+                    record_ += prefix();
+                    if (i) std::memcpy(record_ + 8, from + 8, i * 4);
+                    if (used) std::memcpy(record_ + Packed::header(width), payload_, used);
+                } else if (used) {
+                    std::memmove(record_ + Packed::header(width), payload_, used);
+                }
+                reserved_ = width;
+                payload_ = record_ + Packed::header(width);
+                next_ = payload_ + used;
+                return next_;
+            }
+            RawCSVDataPtr block_;
+            ConstColNamesPtr names_;
+            size_t source_ = 0, normal_ = 0, expected_ = 0, reserved_ = 0;
+            bool eager_ = false;
+            char *record_ = nullptr, *end_ = nullptr, *payload_ = nullptr, *next_ = nullptr;
+        };
+    }
+}
+
+namespace csv {
+    template<class... T> class CSVBinding;
+
+    namespace internals {
+        template<typename, bool> class CSVRowOutput;
+        namespace parser {
+            class CSVParserDriverBase;
+        }
+        namespace speculative {
+            struct CSVRowFragment;
+        }
+
+        namespace data_frame { struct RowViewAccessor; class RowStorageBuilder; }
+
+        CSV_INLINE_VARIABLE const std::string ERROR_NAN = "Not a number.";
+        CSV_INLINE_VARIABLE const std::string ERROR_OVERFLOW = "Overflow error.";
+        CSV_INLINE_VARIABLE const std::string ERROR_FLOAT_TO_INT =
+            "Attempted to convert a floating point value to an integral type.";
+        CSV_INLINE_VARIABLE const std::string ERROR_NEG_TO_UNSIGNED = "Negative numbers cannot be converted to unsigned types.";
+    
+        inline bool scalar_is_integer(DataType type) noexcept {
+            return type >= DataType::CSV_INT8 && type <= DataType::CSV_INT64;
+        }
+
+        template<typename T>
+        CSVConversionError assign_scalar(std::int64_t parsed, T& out) noexcept {
+            IF_CONSTEXPR(std::is_unsigned<T>::value) {
+                if (parsed < 0)
+                    return CSVConversionError::NegativeToUnsigned;
+            }
+
+            // Compare in the integer domain so rounding cannot hide a range error.
+            IF_CONSTEXPR(std::numeric_limits<T>::is_integer &&
+                std::numeric_limits<T>::digits < std::numeric_limits<std::int64_t>::digits) {
+                if (parsed < static_cast<std::int64_t>((std::numeric_limits<T>::min)())
+                    || parsed > static_cast<std::int64_t>((std::numeric_limits<T>::max)()))
+                    return CSVConversionError::Overflow;
+            }
+            out = static_cast<T>(parsed);
+            return CSVConversionError::None;
+        }
+
+        template<typename T>
+        typename std::enable_if<std::is_integral<T>::value, CSVConversionError>::type
+        assign_scalar(double, T&) noexcept {
+            return CSVConversionError::FloatToInt;
+        }
+
+        template<typename T>
+        typename std::enable_if<!std::is_integral<T>::value, CSVConversionError>::type
+        assign_scalar(double parsed, T& out) noexcept {
+            out = static_cast<T>(parsed);
+            return CSVConversionError::None;
+        }
+
+        inline CSVConversionError assign_scalar(bool parsed, bool& out) noexcept {
+            out = parsed;
+            return CSVConversionError::None;
+        }
+
+        template<typename Rep, typename Period>
+        CSVConversionError assign_scalar(std::uint64_t parsed, std::chrono::duration<Rep, Period>& out) noexcept {
+            out = std::chrono::duration_cast<std::chrono::duration<Rep, Period>>(
+                std::chrono::milliseconds(parsed));
+            return CSVConversionError::None;
+        }
+
+        template<typename Duration>
+        CSVConversionError assign_scalar(
+            std::uint64_t parsed, std::chrono::time_point<std::chrono::system_clock, Duration>& out) noexcept {
+            Duration duration{};
+            assign_scalar(parsed, duration);
+            out = std::chrono::time_point<std::chrono::system_clock, Duration>(duration);
+            return CSVConversionError::None;
+        }
+
+        // A classified bigint has no parsed payload. The long double overload preserves its cached zero.
+        template<typename T>
+        CSVConversionError assign_bigint(double, T&) noexcept {
+            return CSVConversionError::Overflow;
+        }
+
+        inline CSVConversionError assign_bigint(double parsed, long double& out) noexcept {
+            return assign_scalar(parsed, out);
+        }
+
+        template<typename T>
+        CSVConversionError convert_scalar(const CSVFieldScalar& value, T& out) noexcept {
+            if (scalar_is_integer(value.type))
+                return assign_scalar(value.integer, out);
+            if (value.type == DataType::CSV_DOUBLE)
+                return assign_scalar(value.floating, out);
+            if (value.type == DataType::CSV_BIGINT)
+                return assign_bigint(value.floating, out);
+            return CSVConversionError::NotANumber;
+        }
+
+        inline CSVConversionError convert_scalar(const CSVFieldScalar& value, bool& out) noexcept {
+            return value.type == DataType::CSV_BOOL
+                ? assign_scalar(value.boolean, out) : CSVConversionError::NotANumber;
+        }
+
+        template<typename Rep, typename Period>
+        CSVConversionError convert_scalar(
+            const CSVFieldScalar& value, std::chrono::duration<Rep, Period>& out) noexcept {
+            return value.type == DataType::CSV_TIMESTAMP
+                ? assign_scalar(value.timestamp, out) : CSVConversionError::NotANumber;
+        }
+
+        template<typename Duration>
+        CSVConversionError convert_scalar(
+            const CSVFieldScalar& value, std::chrono::time_point<std::chrono::system_clock, Duration>& out) noexcept {
+            return value.type == DataType::CSV_TIMESTAMP
+                ? assign_scalar(value.timestamp, out) : CSVConversionError::NotANumber;
+        }
+
+        template<typename T>
+        struct CSVTypedOutput {
+            T& out;
+            CSVConversionError& error;
+
+            template<classify_scalar::ScalarKind Kind, class Parsed>
+            void set(Parsed parsed) const noexcept {
+                error = assign_scalar(parsed, out);
+            }
+        };
+
+        template<class Policy, typename T>
+        CSVConversionError convert_field_span_with_policy(csv::string_view text, T& out) noexcept {
+            // The classifier supplies a value only when it recognizes a scalar.
+            CSVConversionError error = CSVConversionError::NotANumber;
+            const auto type = classify_field_span(text, CSVTypedOutput<T>{ out, error },
+                classify_scalar::policy_pack<Policy>{});
+            return type == DataType::CSV_BIGINT ? assign_bigint(0, out) : error;
+        }
+
+        template<typename T>
+        CSVConversionError convert_field_span(csv::string_view text, T& out) noexcept {
+            return convert_field_span_with_policy<CSVNumericPolicy>(text, out);
+        }
+
+        inline CSVConversionError convert_field_span(csv::string_view text, bool& out) noexcept {
+            return convert_field_span_with_policy<classify_scalar::builtin_bool_policy>(text, out);
+        }
+
+        template<typename Rep, typename Period>
+        CSVConversionError convert_field_span(csv::string_view text, std::chrono::duration<Rep, Period>& out) noexcept {
+            return convert_field_span_with_policy<classify_scalar::builtin_timestamp_policy>(text, out);
+        }
+
+        template<typename Duration>
+        CSVConversionError convert_field_span(
+            csv::string_view text, std::chrono::time_point<std::chrono::system_clock, Duration>& out) noexcept {
+            return convert_field_span_with_policy<classify_scalar::builtin_timestamp_policy>(text, out);
+        }
+
+        // Applied when CSVRow exposes a field view with configured whitespace trimming.
+        inline csv::string_view get_trimmed(csv::string_view sv, const WhitespaceMap& ws_flags) noexcept {
+            // Lazy trim only when requested
+            size_t start = 0;
+            while (start < sv.size() && ws_flags[sv[start] + CHAR_OFFSET]) {
+                ++start;
+            }
+
+            size_t end = sv.size();
+            while (end > start && ws_flags[sv[end - 1] + CHAR_OFFSET]) {
+                --end;
+            }
+
+            return sv.substr(start, end - start);
+        }
+    }
+
+    /**
+    * @class CSVField
+    * @brief Data type representing individual CSV values.
+    *        CSVFields can be obtained by using CSVRow::operator[]
+    *
+    * Ordinary queries and conversions are logically const: they may populate a
+    * private lazy cache, but preserve the field's text and interpretation.
+    * Custom decimal parsing explicitly changes interpretation and is non-const.
+    */
+    class CSVField {
+    public:
+        /** Constructs a CSVField from a string_view */
+        constexpr explicit CSVField(csv::string_view _sv) noexcept
+            : sv(_sv.data() ? _sv : csv::string_view("")) {}
+
+        CSVField(csv::string_view _sv, const internals::CSVFieldScalar& scalar) noexcept
+            : value_(scalar), sv(_sv.data() ? _sv : csv::string_view("")) {}
+
+        operator csv::string_view() const noexcept {
+            return this->sv;
+        }
+
+        operator std::string() const {
+            return std::string(this->sv);
+        }
+
+        /** Returns the value casted to the requested type, performing type checking before.
+        *
+        *  \par Valid options for T
+        *   - std::string or csv::string_view
+        *   - signed integral types (signed char, short, int, long int, long long int)
+        *   - unsigned integral types (unsigned char, unsigned short, unsigned int, unsigned long long)
+        *   - floating point types (float, double, long double)
+        *
+        *  \par Invalid conversions
+        *   - Converting non-numeric values to any numeric type
+        *   - Converting floating point values to integers
+        *   - Converting a large integer to a smaller type that will not hold it
+        *
+        *  @note    This method is capable of parsing scientific E-notation.
+        *           See @ref scalar_conversions for more details.
+        *
+        *  @throws  std::runtime_error Thrown if an invalid conversion is performed.
+        *
+        *  @warning Currently, conversions to floating point types are not
+        *           checked for loss of precision
+        *
+        *  @warning Returned string views borrow the source text. Retain a row
+        *           or field iterator for its parsing buffer, or request an owning
+        *           std::string or numeric value.
+        *
+        */
+#if CSV_EXCEPTIONS_ENABLED
+        template<typename T = std::string> T get() const {
+            T out{};
+            CSVConversionError err;
+            try_get(out, err);
+            if (err != CSVConversionError::None) throw std::runtime_error(csv_conversion_error_message(err));
+            return out;
+        }
+#endif
+
+#ifdef CSV_HAS_STD_EXPECTED
+        /**
+         * Return this field as T, preserving conversion failure as CSVConversionError.
+         *
+         * @return std::expected containing T on success, or CSVConversionError
+         *         describing why conversion failed.
+         *
+         * @note Requires C++23 and a standard library that provides std::expected.
+         *
+         * @sa CSVConversionError
+         * @sa csv_conversion_error_message()
+         */
+        template<typename T = std::string>
+        std::expected<T, CSVConversionError> as() const {
+            T out{};
+            CSVConversionError err;
+            try_get(out, err);
+            return (err != CSVConversionError::None)
+                ? std::expected<T, CSVConversionError>(std::unexpected(err))
+                : std::expected<T, CSVConversionError>(out);
+        }
+#endif
+
+        /** Non-throwing equivalent of get(). Applies the same type checks and conversions;
+         *  returns true and writes to @p out on success, or returns false without throwing.
+         *
+         *  @sa get() for the full description of valid types, conversion rules, and warnings.
+         *
+         *  Example:
+         *  @code
+         *  int value;
+         *  if (field.try_get(value)) {
+         *      // Use value safely
+         *  } else {
+         *      // Handle conversion failure
+         *  }
+         *  @endcode
+         */
+        template<typename T = std::string>
+        bool try_get(T& out) const noexcept {
+            CSVConversionError error;
+            return try_get(out, error);
+        }
+
+        /** Convert with the same rules as try_get(), retaining the failure reason.
+         *  On failure, out is unchanged and error identifies the conversion failure.
+         */
+        template<typename T>
+        bool try_get(T& out, CSVConversionError& error) const noexcept {
+            error = check_convert(out);
+            return error == CSVConversionError::None;
+        }
+
+#ifdef CSV_HAS_CXX17
+        /** @anchor CSVField_optional_conversion
+         *  Convert this field to std::optional<T>, returning std::nullopt when conversion fails.
+         *
+         *  This is a value-returning wrapper around try_get(), useful for C++17
+         *  callers that want non-throwing conversion without an output parameter.
+         *
+         *  @note Requires C++17 or later.
+         */
+        template<typename T>
+        operator std::optional<T>() const {
+            T out{};
+            return try_get(out) ? std::optional<T>(out) : std::nullopt;
+        }
+#endif
+
+        /** Parse a hexadecimal value, returning false if the value is not hex.
+         *  @tparam T An integral type (int, long, long long, etc.)
+         */
+        template<typename T = long long>
+        bool try_parse_hex(T& parsedValue) const {
+            static_assert(std::is_integral<T>::value,
+                "try_parse_hex only works with integral types (int, long, long long, etc.)");
+
+            return classify_scalar::parse_hex(this->sv.data(), this->sv.data() + this->sv.size(), parsedValue);
+        }
+
+        /** Attempts to parse a decimal (or integer) value using the given symbol,
+         *  returning `true` if the value is numeric.
+         *
+         *  @note This method also updates this field's type
+         *
+         */
+        bool try_parse_decimal(long double& dVal, const char decimalSymbol = '.');
+
+        /** Parse this field as Unix milliseconds.
+         *
+         *  Timestamp-classified values return their parsed epoch value. Integral
+         *  values are treated as already being Unix milliseconds.
+         */
+        bool try_parse_timestamp(std::uint64_t& out) const noexcept;
+
+        /** Parse this field as Unix milliseconds in a 64-bit unsigned integer. */
+#ifdef DOXYGEN_SHOULD_SKIP_THIS
+        template<typename T>
+        bool try_parse_timestamp(T& out) const noexcept;
+#else
+        template<typename T>
+        internals::enable_if_t<
+            std::is_integral<T>::value && std::is_unsigned<T>::value && !std::is_same<T, bool>::value
+            && (sizeof(T) >= sizeof(std::uint64_t)),
+            bool
+        >
+        try_parse_timestamp(T& out) const noexcept {
+            std::uint64_t milliseconds = 0;
+            if (!this->try_parse_timestamp(milliseconds))
+                return false;
+
+            out = static_cast<T>(milliseconds);
+            return true;
+        }
+#endif
+
+        /** Parse this field as a timestamp duration since the Unix epoch. */
+        template<typename Rep, typename Period>
+        bool try_parse_timestamp(std::chrono::duration<Rep, Period>& out) const noexcept {
+            std::uint64_t milliseconds = 0;
+            if (!this->try_parse_timestamp(milliseconds))
+                return false;
+
+            out = std::chrono::duration_cast<std::chrono::duration<Rep, Period>>(
+                std::chrono::milliseconds(milliseconds));
+            return true;
+        }
+
+        /** Parse this field as a std::chrono::system_clock time point. */
+        template<typename Duration>
+        bool try_parse_timestamp(std::chrono::time_point<std::chrono::system_clock, Duration>& out) const noexcept {
+            std::uint64_t milliseconds = 0;
+            if (!this->try_parse_timestamp(milliseconds))
+                return false;
+
+            out = std::chrono::time_point<std::chrono::system_clock, Duration>(
+                std::chrono::duration_cast<Duration>(std::chrono::milliseconds(milliseconds)));
+            return true;
+        }
+
+        /** Compares the contents of this field to a numeric value. If this
+         *  field does not contain a numeric value, then all comparisons return
+         *  false.
+         *
+         *  @note    Floating point values are considered equal if they are within
+         *           `0.000001` of each other.
+         *
+         *  @warning Multiple numeric comparisons involving the same field can
+         *           be done more efficiently by calling the CSVField::get<>() method.
+         *
+         *  @sa      csv::CSVField::operator==(const char * other)
+         *  @sa      csv::CSVField::operator==(csv::string_view other)
+         */
+        template<typename T>
+        inline bool operator==(T other) const noexcept
+        {
+            static_assert(std::is_arithmetic<T>::value,
+                "T should be a numeric value.");
+
+            this->get_value();
+            if (value_.type < DataType::CSV_INT8 || value_.type > DataType::CSV_DOUBLE || value_.type == DataType::CSV_BIGINT) {
+                return false;
+            }
+
+            return internals::is_equal(this->numeric_value_as_long_double(), static_cast<long double>(other), 0.000001L);
+        }
+
+        /** Return a string view over the field's contents */
+        CONSTEXPR csv::string_view get_sv() const noexcept { return this->sv; }
+
+        /** Returns true if field is an empty string or string of whitespace characters */
+        inline bool is_null() const noexcept { return type() == DataType::CSV_NULL; }
+
+        /** Returns true if field is a non-numeric, non-empty string */
+        inline bool is_str() const noexcept { return type() == DataType::CSV_STRING; }
+
+        /** Returns true if field is an integer or float */
+        inline bool is_num() const noexcept {
+            return type() >= DataType::CSV_INT8 && type() <= DataType::CSV_DOUBLE;
+        }
+
+        /** Returns true if field is an integer */
+        inline bool is_int() const noexcept {
+            return (type() >= DataType::CSV_INT8) && (type() <= DataType::CSV_INT64);
+        }
+
+        /** Returns true if field is a floating point value */
+        inline bool is_float() const noexcept { return type() == DataType::CSV_DOUBLE; }
+
+        /** Returns true if field is a boolean value */
+        inline bool is_bool() const noexcept { return type() == DataType::CSV_BOOL; }
+
+        /** Returns true if field is a timestamp value */
+        inline bool is_timestamp() const noexcept { return type() == DataType::CSV_TIMESTAMP; }
+
+        /** Return the type of the underlying CSV data */
+        inline DataType type() const noexcept {
+            this->get_value();
+            return value_.type;
+        }
+
+    private:
+        mutable internals::CSVFieldScalar value_; /**< Cached classification and parsed value. */
+        csv::string_view sv = ""; /**< A pointer to this field's text */
+
+        bool stores_integral() const noexcept {
+            return internals::scalar_is_integer(value_.type);
+        }
+
+        long double numeric_value_as_long_double() const noexcept {
+            return stores_integral() ? static_cast<long double>(value_.integer) : value_.floating;
+        }
+
+        /** Shared validation + conversion kernel used by get(), try_get(), and as().
+         *  Assigns to @p out and returns CSVConversionError::None on success.
+         */
+        CSVConversionError check_convert(std::string& out) const noexcept {
+            out.assign(this->sv.data(), this->sv.size());
+            return CSVConversionError::None;
+        }
+
+        CSVConversionError check_convert(csv::string_view& out) const noexcept {
+            out = this->sv;
+            return CSVConversionError::None;
+        }
+
+        template<typename T>
+        CSVConversionError check_convert(T& out) const noexcept {
+            this->get_value();
+            return internals::convert_scalar(value_, out);
+        }
+
+        /** Check to see if value has been cached previously before evaluating. */
+        inline void get_value() const noexcept {
+            if (value_.type == DataType::UNKNOWN) {
+                value_.type = internals::classify_field_span<internals::CSVFieldScalar&>(sv, value_);
+            }
+        }
+    };
+
+    /** Data structure for representing CSV rows */
+    class CSVRow {
+    public:
+        template<class...> friend class CSVBinding;
+        template<typename, bool> friend class internals::CSVRowOutput;
+        friend struct internals::data_frame::RowViewAccessor;
+        friend internals::parser::CSVParserDriverBase;
+        friend struct internals::speculative::CSVRowFragment;
+
+        CSVRow() = default;
+        
+        /** Indicates whether row is empty or not */
+        CONSTEXPR bool empty() const noexcept { return this->size() == 0; }
+
+        /** Return the number of fields in this row */
+        CONSTEXPR size_t size() const noexcept { return row_length; }
+
+        /** Return the absolute byte offset where this row starts in the source. */
+        size_t byte_offset() const noexcept {
+            return this->data ? this->data->source_start + this->data_start : 0;
+        }
+
+        /** @name Value Retrieval */
+        ///@{
+        /** Checked field retrieval. Inspect error before using the returned field.
+         *  The field's view remains valid only while this row's storage is alive.
+         */
+        CSVField try_field(size_t index, CSVError& error) const {
+        error.clear();
+        if (index >= size()) {
+            internals::fail_static(error, CSVErrorCode::IndexOutOfBounds, internals::CSV_ERROR_INDEX_OUT_OF_BOUNDS);
+            return CSVField(csv::string_view());
+        }
+        return make_field(index);
+    }
+        CSVField try_field(csv::string_view name, CSVError& error) const {
+        error.clear();
+        const int index = data && data->col_names ? data->col_names->index_of(name) : CSV_NOT_FOUND;
+        if (index == CSV_NOT_FOUND) {
+            internals::fail(error, CSVErrorCode::ColumnNotFound,
+                internals::make_prefixed_message(internals::ERROR_COLUMN_NOT_FOUND, name));
+            return CSVField(csv::string_view());
+        }
+        return try_field(static_cast<size_t>(index), error);
+    }
+
+#if CSV_EXCEPTIONS_ENABLED
+        /** Return the field at @p n. Throws std::runtime_error if the index is out of bounds. */
+        CSVField operator[](size_t n) const {
+        if (n >= this->size()) throw std::runtime_error(internals::CSV_ERROR_INDEX_OUT_OF_BOUNDS);
+        return this->make_field(n);
+    }
+        /** Return the field named @p col_name. Throws std::runtime_error if the name is absent. */
+        CSVField operator[](csv::string_view col_name) const {
+        auto & col_names = this->data->col_names;
+        auto col_pos = col_names->index_of(col_name);
+        if (col_pos > -1) {
+            return this->operator[](col_pos);
+        }
+
+        internals::throw_column_not_found(col_name);
+    }
+#endif
+#if !CSV_EXCEPTIONS_ENABLED
+        /** Serialize all named fields. */
+        inline std::string to_json() const {
+            const auto* converter = this->get_json_converter();
+            return converter ? converter->row_to_json(this->size(),
+                [this](size_t i) { return this->get_field(i); }) : "{}";
+        }
+        /** Serialize all named fields as an array. */
+        inline std::string to_json_array() const {
+            const auto* converter = this->get_json_converter();
+            return converter ? converter->row_to_json_array(this->size(),
+                [this](size_t i) { return this->get_field(i); }) : "[]";
+        }
+#endif
+        /** Serialize a subset, reporting unknown column names. */
+        inline std::string try_to_json(const std::vector<std::string>& subset, CSVError& error) const {
+            error.clear();
+            const auto* converter = this->get_json_converter();
+            return converter ? converter->try_row_to_json(this->size(),
+                [this](size_t i) { return this->get_field(i); }, subset, error) : "{}";
+        }
+        inline std::string try_to_json_array(const std::vector<std::string>& subset, CSVError& error) const {
+            error.clear();
+            const auto* converter = this->get_json_converter();
+            return converter ? converter->try_row_to_json_array(this->size(),
+                [this](size_t i) { return this->get_field(i); }, subset, error) : "[]";
+        }
+#if CSV_EXCEPTIONS_ENABLED
+        inline std::string to_json(const std::vector<std::string>& subset = {}) const {
+            CSVError error;
+            auto out = try_to_json(subset, error);
+            internals::throw_error(error);
+            return out;
+        }
+        inline std::string to_json_array(const std::vector<std::string>& subset = {}) const {
+            CSVError error;
+            auto out = try_to_json_array(subset, error);
+            internals::throw_error(error);
+            return out;
+        }
+#endif
+
+        /** Retrieve this row's associated column names */
+        const std::vector<std::string>& get_col_names() const {
+            return this->data->col_names->get_col_names();
+        }
+
+        /** Internal accessor for preserving resolved column-name lookup policy across helper types. */
+        internals::ConstColNamesPtr col_names_ptr() const noexcept {
+            return this->data->col_names;
+        }
+
+        /** Convert this CSVRow into an unordered map.
+         *  The keys are the column names and the values are the corresponding field values.
+         */
+#if CSV_EXCEPTIONS_ENABLED
+        std::unordered_map<std::string, std::string> to_unordered_map() const {
+        CSVError error;
+        auto out = try_to_unordered_map(error);
+        if (error) throw std::out_of_range(std::string(error.context));
+        return out;
+    }
+
+        /** Convert a selected subset of columns into an unordered map. */
+        std::unordered_map<std::string, std::string> to_unordered_map(
+            const std::vector<std::string>& subset
+        ) const {
+        CSVError error;
+        auto out = try_to_unordered_map(error, subset);
+        internals::throw_error(error);
+        return out;
+    }
+#endif
+
+#ifdef CSV_HAS_CXX20
+        /** Convert this CSVRow into a std::ranges::input_range of string_views.
+         *
+         *  @note Requires C++20 or later.
+         */
+        auto to_sv_range() const {
+            return std::views::iota(size_t{0}, this->size())
+                | std::views::transform([this](size_t i) { return this->get_field(i); });
+        }
+#endif
+
+        /** Convert this row into a `std::vector<std::string>`.
+         *
+         * This conversion is primarily intended for write-side workflows, such as
+         * reordering or selecting columns before forwarding the row to `CSVWriter`.
+         *
+         * @note This is less efficient than indexed access via `operator[]` because
+         *       it materializes all fields as owning strings.
+         */
+        operator std::vector<std::string>() const {
+        std::vector<std::string> ret;
+        for (size_t i = 0; i < size(); i++)
+            ret.push_back(std::string(this->get_field(i)));
+
+        return ret;
+    }
+
+        /** Original byte count including CSV syntax and embedded line breaks,
+         *  excluding the record terminator. Synthesized rows return zero.
+         */
+        size_t raw_length() const noexcept { return raw_length_; }
+        ///@}
+
+        /** Iterator producing short-lived CSVField values with independent lazy
+         *  conversion caches. Use `const auto& field` or `auto field` in field loops.
+         *  Returned fields borrow their text; retain a row or iterator for that chunk.
+         *  Iterators retain their original row span even if the source row is reused.
+         *
+         *  The legacy category is input_iterator_tag because C++11 forward iterators
+         *  require references. C++20 iterator_concept supports random access, including
+         *  standard reverse adaptors. Navigation never materializes a field wrapper.
+         */
+        class iterator {
+        public:
+            /** Temporary arrow proxy owning a field value, without a heap allocation.
+             *  Its field borrows the same chunk storage as a dereferenced field.
+             */
+            class pointer {
+            public:
+                explicit pointer(const CSVField& field) noexcept : field_(field) {}
+                CSVField* operator->() noexcept {
+        return &this->field_;
+    }
+                const CSVField* operator->() const noexcept {
+        return &this->field_;
+    }
+
+            private:
+                CSVField field_;
+            };
+
+#ifndef DOXYGEN_SHOULD_SKIP_THIS
+            using value_type = CSVField;
+            using difference_type = std::ptrdiff_t;
+            using reference = CSVField;
+            using iterator_category = std::input_iterator_tag;
+#ifdef CSV_HAS_CXX20
+            using iterator_concept = std::random_access_iterator_tag;
+#endif
+#endif
+            iterator() = default;
+            iterator(const CSVRow* row, difference_type index) noexcept;
+
+            reference operator*() const {
+        // Reuse field access and eager-scalar handling with an immutable
+        // span snapshot. Never consult the source CSVRow: readers reuse that object.
+        const CSVRow snapshot(this->data_, this->data_start_, this->fields_start_, this->row_length_, 0);
+        return snapshot.make_field(static_cast<size_t>(this->index_));
+    }
+            pointer operator->() const {
+        return pointer(**this);
+    }
+            reference operator[](difference_type n) const {
+        return *(*this + n);
+    }
+
+            iterator operator++(int) noexcept {
+        iterator previous = *this;
+        ++(*this);
+        return previous;
+    }
+            iterator& operator++() noexcept {
+        return *this += 1;
+    }
+            iterator operator--(int) noexcept {
+        iterator previous = *this;
+        --(*this);
+        return previous;
+    }
+            iterator& operator--() noexcept {
+        return *this -= 1;
+    }
+            iterator operator+(difference_type n) const noexcept {
+        iterator result = *this;
+        result += n;
+        return result;
+    }
+            iterator operator-(difference_type n) const noexcept {
+        iterator result = *this;
+        result -= n;
+        return result;
+    }
+            iterator& operator+=(difference_type n) noexcept {
+        this->index_ += n;
+        return *this;
+    }
+            iterator& operator-=(difference_type n) noexcept {
+        this->index_ -= n;
+        return *this;
+    }
+            difference_type operator-(const iterator& other) const noexcept {
+        return this->index_ - other.index_;
+    }
+            inline friend iterator operator+(difference_type n, const iterator& it) noexcept {
+        return it + n;
+    }
+
+            bool operator==(const iterator& other) const noexcept {
+        return this->data_ == other.data_ && this->data_start_ == other.data_start_
+            && this->fields_start_ == other.fields_start_ && this->row_length_ == other.row_length_
+            && this->index_ == other.index_;
+    }
+            bool operator!=(const iterator& other) const noexcept {
+        return !(*this == other);
+    }
+            bool operator<(const iterator& other) const noexcept {
+        return this->index_ < other.index_;
+    }
+            bool operator>(const iterator& other) const noexcept {
+        return other < *this;
+    }
+            bool operator<=(const iterator& other) const noexcept {
+        return !(other < *this);
+    }
+            bool operator>=(const iterator& other) const noexcept {
+        return !(*this < other);
+    }
+
+        private:
+            internals::RawCSVDataPtr data_;
+            size_t data_start_ = 0;
+            const char* fields_start_ = nullptr;
+            size_t row_length_ = 0;
+            difference_type index_ = 0;
+        };
+
+        /** Reverse field-value iterator available since C++11. Uses the same
+         *  temporary-field semantics as iterator, without a persistent field cache.
+         *  Use this type in C++11-17: legacy std::reverse_iterator requires references.
+         */
+        class reverse_iterator {
+        public:
+#ifndef DOXYGEN_SHOULD_SKIP_THIS
+            using value_type = iterator::value_type;
+            using difference_type = iterator::difference_type;
+            using pointer = iterator::pointer;
+            using reference = iterator::reference;
+            using iterator_category = std::input_iterator_tag;
+#ifdef CSV_HAS_CXX20
+            using iterator_concept = std::random_access_iterator_tag;
+#endif
+#endif
+            reverse_iterator() = default;
+            explicit reverse_iterator(iterator base) noexcept : base_(std::move(base)) {}
+
+            reference operator*() const {
+        return this->base_[-1];
+    }
+            pointer operator->() const {
+        return pointer(**this);
+    }
+            reference operator[](difference_type n) const {
+        return *(*this + n);
+    }
+
+            reverse_iterator operator++(int) noexcept {
+        reverse_iterator previous = *this;
+        ++(*this);
+        return previous;
+    }
+            reverse_iterator& operator++() noexcept {
+        return *this += 1;
+    }
+            reverse_iterator operator--(int) noexcept {
+        reverse_iterator previous = *this;
+        --(*this);
+        return previous;
+    }
+            reverse_iterator& operator--() noexcept {
+        return *this -= 1;
+    }
+            reverse_iterator operator+(difference_type n) const noexcept {
+        return reverse_iterator(this->base_ - n);
+    }
+            reverse_iterator operator-(difference_type n) const noexcept {
+        return reverse_iterator(this->base_ + n);
+    }
+            reverse_iterator& operator+=(difference_type n) noexcept {
+        this->base_ -= n;
+        return *this;
+    }
+            reverse_iterator& operator-=(difference_type n) noexcept {
+        this->base_ += n;
+        return *this;
+    }
+            difference_type operator-(const reverse_iterator& other) const noexcept {
+        return other.base_ - this->base_;
+    }
+            inline friend reverse_iterator operator+(difference_type n, const reverse_iterator& it) noexcept {
+        return it + n;
+    }
+
+            bool operator==(const reverse_iterator& other) const noexcept {
+        return this->base_ == other.base_;
+    }
+            bool operator!=(const reverse_iterator& other) const noexcept {
+        return !(*this == other);
+    }
+            bool operator<(const reverse_iterator& other) const noexcept {
+        return other.base_ < this->base_;
+    }
+            bool operator>(const reverse_iterator& other) const noexcept {
+        return other < *this;
+    }
+            bool operator<=(const reverse_iterator& other) const noexcept {
+        return !(other < *this);
+    }
+            bool operator>=(const reverse_iterator& other) const noexcept {
+        return !(*this < other);
+    }
+
+            /** The forward iterator one past the field this iterator produces. */
+            iterator base() const noexcept {
+        return this->base_;
+    }
+
+        private:
+            iterator base_;
+        };
+
+        /** Materialize named values; unknown names or absent header positions report an error. */
+        std::unordered_map<std::string, std::string> try_to_unordered_map(CSVError& error) const {
+        return to_unordered_map_impl(nullptr, error);
+    }
+        std::unordered_map<std::string, std::string> try_to_unordered_map(
+            CSVError& error, const std::vector<std::string>& subset) const {
+        return to_unordered_map_impl(&subset, error);
+    }
+
+        /** @name Iterators
+         *  @brief Iteration produces field values with independent conversion caches.
+         */
+         ///@{
+        iterator begin() const noexcept {
+        return iterator(this, 0);
+    }
+        iterator end() const noexcept {
+        return iterator(this, static_cast<iterator::difference_type>(this->size()));
+    }
+        reverse_iterator rbegin() const noexcept {
+        return reverse_iterator(this->end());
+    }
+        reverse_iterator rend() const noexcept {
+        return reverse_iterator(this->begin());
+    }
+        ///@}
+
+    private:
+        std::unordered_map<std::string, std::string> to_unordered_map_impl(
+            const std::vector<std::string>* subset, CSVError& error) const {
+        error.clear();
+        std::unordered_map<std::string, std::string> out;
+        if (!subset) {
+            if (!data || !data->col_names) return out;
+            const auto& names = get_col_names();
+            if (names.size() < size()) {
+                internals::fail_static(error, CSVErrorCode::IndexOutOfBounds, internals::ERROR_COLUMN_INDEX_OUT_OF_BOUNDS);
+                return out;
+            }
+            out.reserve(size());
+            for (size_t i = 0; i < size(); ++i) out[names[i]] = std::string(get_field(i));
+        } else {
+            out.reserve(subset->size());
+            for (const auto& name : *subset) {
+                auto field = try_field(name, error);
+                if (error) return out;
+                out[name] = std::string(field.get_sv());
+            }
+        }
+        return out;
+    }
+
+        friend class CSVReader;
+        friend class internals::data_frame::RowStorageBuilder;
+
+        CSVRow(const internals::RawCSVDataPtr& block, size_t start, const char* record,
+            size_t count, size_t length)
+            : data(block), data_start(start), fields_start(record),
+              row_length(static_cast<std::uint32_t>(count)), raw_length_(static_cast<std::uint32_t>(length)) {}
+
+        CSV_FORCE_INLINE csv::string_view get_field(size_t index) const {
+            CSV_DEBUG_ASSERT(index < size());
+            return internals::Packed::field(fields_start, row_length, index);
+        }
+
+        CSVField make_field(size_t index) const {
+        const csv::string_view field = get_field(index);
+        if (data->has_field_scalars()) {
+            const size_t field_index = internals::Packed::load(this->fields_start - 4) + index;
+            return CSVField(field, data->field_scalars[field_index]);
+        }
+
+        return CSVField(field);
+    }
+
+        const internals::JsonConverter* get_json_converter() const {
+            if (this->data.get() == nullptr) {
+                return nullptr;
+            }
+
+            return &this->data->json_converter.get_or_create([this]() {
+                const std::vector<std::string> columns = this->data->col_names
+                    ? this->data->col_names->get_col_names()
+                    : std::vector<std::string>();
+                return std::make_shared<internals::JsonConverter>(columns);
+            });
+        }
+
+        internals::RawCSVDataPtr data;
+
+        size_t data_start = 0;
+        const char* fields_start = nullptr;
+        std::uint32_t row_length = 0;
+        std::uint32_t raw_length_ = 0;
+    };
+
+#ifdef _MSC_VER
+#pragma region CSVField::get Specializations
+#endif
+#if CSV_EXCEPTIONS_ENABLED
+    /** Retrieve this field's original string */
+    template<>
+    inline std::string CSVField::get<std::string>() const {
+        return std::string(this->sv);
+    }
+
+    /** Retrieve a view over this field's string
+     *
+     *  @warning The source text must outlive the returned view. A retained row
+     *           or field iterator keeps its parsing buffer alive.
+     */
+    template<>
+    CONSTEXPR_14 csv::string_view CSVField::get<csv::string_view>() const {
+        return this->sv;
+    }
+
+    /** Retrieve this field's value as a long double */
+    template<>
+    inline long double CSVField::get<long double>() const {
+        if (!is_num())
+            throw std::runtime_error(internals::ERROR_NAN);
+
+        return this->numeric_value_as_long_double();
+    }
+
+#endif
+
+    // Preserve the existing constexpr view-retrieval API.
+    template<>
+    CONSTEXPR_14 bool CSVField::try_get<csv::string_view>(csv::string_view& out) const noexcept {
+        out = this->sv;
+        return true;
+    }
+#ifdef _MSC_VER
+#pragma endregion CSVField::get Specializations
+#endif
+
+    /** Compares the contents of this field to a string */
+    template<>
+    CONSTEXPR bool CSVField::operator==(const char * other) const noexcept
+    {
+        return this->sv == other;
+    }
+
+    /** Compares the contents of this field to a string */
+    template<>
+    CONSTEXPR bool CSVField::operator==(csv::string_view other) const noexcept
+    {
+        return this->sv == other;
+    }
+}
+
+#if !defined(CSV_NO_SIMD) && (defined(__AVX2__) || (defined(_MSC_VER) && defined(_M_AVX) && _M_AVX >= 2))
+#define CSV_SIMD_AVX2 1
+#elif !defined(CSV_NO_SIMD) && (defined(__SSE2__) || (defined(_MSC_VER) && (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))))
+#define CSV_SIMD_SSE2 1
+#elif !defined(CSV_NO_SIMD) && (defined(__ARM_NEON) || defined(__ARM_NEON__) || defined(__aarch64__) || defined(_M_ARM64))
+#define CSV_SIMD_NEON 1
+#endif
+
+#if defined(CSV_SIMD_AVX2) || defined(CSV_SIMD_SSE2)
+#include <immintrin.h>
+#endif
+
+#if defined(CSV_SIMD_NEON)
+#  if defined(_MSC_VER)
+#    include <arm64_neon.h>
+#    include <intrin.h>
+#  else
+#    include <arm_neon.h>
+#  endif
+#endif
+
+namespace csv {
+    namespace internals {
+        // Precomputed byte vectors for the four CSV sentinel bytes.
+        // Constructed once per parser instance and passed by const-ref into
+        // find_next_non_special, amortizing fill cost across every field scan.
+        //
+        // Keep the layout independent of the consuming target's ISA macros.
+        // CSVReader constructors are header-defined while parser methods live
+        // in csv.lib, so a consumer TU and the library TU must agree on this
+        // member layout even if only the library target was compiled with AVX2.
+        //
+        // Store byte arrays instead of __m256i/__m128i members so parser objects
+        // do not carry over-aligned SIMD members on MSVC. The scan function uses
+        // unaligned SIMD loads from these arrays.
+        //
+        // When no_quote mode is active, set quote_char = delimiter so that
+        // quote bytes are not mistakenly treated as sentinels (they are
+        // NOT_SPECIAL in that mode and must not cause SIMD to stop early).
+        struct SentinelVecs {
+            SentinelVecs() noexcept : SentinelVecs(',', '"') {}
+
+            SentinelVecs(char delimiter, char quote_char) noexcept {
+                v_delim.fill(delimiter);
+                v_quote.fill(quote_char);
+                v_lf.fill('\n');
+                v_cr.fill('\r');
+            }
+
+            std::array<char, 32> v_delim, v_quote, v_lf, v_cr;
+        };
+
+        static_assert(sizeof(SentinelVecs) == 128, "SentinelVecs layout must stay ISA-independent.");
+        static_assert(alignof(SentinelVecs) <= alignof(void*), "SentinelVecs must not require over-aligned allocation.");
+
+        // Scanner layout must agree across translation units, including those
+        // compiled with a different SIMD backend. Only block_end is needed to invalidate a block.
+        struct StructuralMasks {
+            size_t block_end = 0;
+            std::uint32_t special = 0;
+            std::uint32_t quotes = 0;
+        };
+
+#if defined(CSV_SIMD_AVX2) || defined(CSV_SIMD_SSE2) || defined(CSV_SIMD_NEON)
+#if defined(CSV_SIMD_AVX2)
+        constexpr size_t SIMD_BLOCK_SIZE = 32;
+#else
+        constexpr size_t SIMD_BLOCK_SIZE = 16;
+#endif
+
+        // Called only with nonzero masks. GCC/Clang's _tzcnt_u32 requires
+        // -mbmi, while __builtin_ctz lets the compiler select the instruction.
+        CSV_FORCE_INLINE unsigned first_mask_bit(std::uint32_t mask) noexcept {
+#if defined(_MSC_VER) && defined(CSV_SIMD_NEON)
+            unsigned long index;
+            _BitScanForward(&index, mask);
+            return static_cast<unsigned>(index);
+#elif defined(_MSC_VER)
+            return _tzcnt_u32(mask);
+#else
+            return static_cast<unsigned>(__builtin_ctz(mask));
+#endif
+        }
+
+#if defined(CSV_SIMD_NEON)
+        // NEON comparisons produce 0xff or 0x00 per byte. Give each lane a
+        // distinct bit within its group of eight. Pairwise sums then pack
+        // both comparisons at once, without carries between neighboring bits.
+        CSV_FORCE_INLINE std::uint32_t pack_neon_masks(uint8x16_t special, uint8x16_t quotes) noexcept {
+            static constexpr std::uint8_t bits[16] = {
+                1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128
+            };
+            const auto weights = vld1q_u8(bits);
+            const auto s = vandq_u8(special, weights);
+            const auto q = vandq_u8(quotes, weights);
+#if defined(__aarch64__) || defined(_M_ARM64)
+            const auto pairs = vpaddq_u8(s, q);
+            const auto quads = vpaddq_u8(pairs, pairs);
+            const auto packed = vget_low_u8(vpaddq_u8(quads, quads));
+#else
+            // ARMv7 has only the 64-bit pairwise add.
+            const auto pairs_s = vpadd_u8(vget_low_u8(s), vget_high_u8(s));
+            const auto pairs_q = vpadd_u8(vget_low_u8(q), vget_high_u8(q));
+            const auto quads = vpadd_u8(pairs_s, pairs_q);
+            const auto packed = vpadd_u8(quads, quads);
+#endif
+            // Bytes 0..3 are special low/high followed by quotes low/high.
+#if defined(__ARM_BIG_ENDIAN) || defined(__ARMEB__) || defined(__AARCH64EB__)
+            return vget_lane_u32(vreinterpret_u32_u8(vrev32_u8(packed)), 0);
+#else
+            return vget_lane_u32(vreinterpret_u32_u8(packed), 0);
+#endif
+        }
+#endif
+
+        // One bit per quote. Merge two masks at their actual separation so
+        // overlapping loads contribute a single bit for each input byte.
+        CSV_FORCE_INLINE std::uint32_t quote_masks_16(const char* first, size_t offset) noexcept {
+#if defined(CSV_SIMD_NEON)
+            const auto compare = [](const char* p) {
+                return vceqq_u8(vld1q_u8(reinterpret_cast<const std::uint8_t*>(p)), vdupq_n_u8('"'));
+            };
+            const auto both = pack_neon_masks(compare(first), compare(first + offset));
+            return (both & 0xffffu) | ((both >> 16) << offset);
+#else
+            const auto compare = [](const char* p) -> std::uint32_t {
+                const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+                return _mm_movemask_epi8(_mm_cmpeq_epi8(bytes, _mm_set1_epi8('"')));
+            };
+            return compare(first) | (compare(first + offset) << offset);
+#endif
+        }
+
+        CSV_FORCE_INLINE std::uint32_t quote_mask_32(const char* p) noexcept {
+#if defined(CSV_SIMD_AVX2)
+            const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+            return _mm256_movemask_epi8(_mm256_cmpeq_epi8(bytes, _mm256_set1_epi8('"')));
+#else
+            return quote_masks_16(p, 16);
+#endif
+        }
+
+        // Requires 16..64 bytes. Every load stays within the field, even
+        // at the end of a mapping. Overlapping positions contribute one bit.
+        CSV_FORCE_INLINE std::uint64_t field_quote_mask(const char* data, size_t n) noexcept {
+            if (n < 32) return quote_masks_16(data, n - 16);
+            return quote_mask_32(data) | (std::uint64_t(quote_mask_32(data + n - 32)) << (n - 32));
+        }
+
+        // The caller supplies a full block. Bit i corresponds to input byte
+        // pos + i on every backend, with the first byte in the least significant bit.
+        CSV_FORCE_INLINE StructuralMasks classify_csv_block(
+            const char* data, size_t pos, const SentinelVecs& sentinels
+        ) noexcept {
+            StructuralMasks result;
+            result.block_end = pos + SIMD_BLOCK_SIZE;
+#if defined(CSV_SIMD_AVX2)
+            const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + pos));
+            const auto matches = [bytes](const std::array<char, 32>& sentinel) {
+                return _mm256_cmpeq_epi8(bytes,
+                    _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sentinel.data())));
+            };
+            const auto combine = [](__m256i a, __m256i b) { return _mm256_or_si256(a, b); };
+#elif defined(CSV_SIMD_SSE2)
+            const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + pos));
+            const auto matches = [bytes](const std::array<char, 32>& sentinel) {
+                return _mm_cmpeq_epi8(bytes,
+                    _mm_loadu_si128(reinterpret_cast<const __m128i*>(sentinel.data())));
+            };
+            const auto combine = [](__m128i a, __m128i b) { return _mm_or_si128(a, b); };
+#else
+            const auto bytes = vld1q_u8(reinterpret_cast<const std::uint8_t*>(data + pos));
+            const auto matches = [bytes](const std::array<char, 32>& sentinel) {
+                return vceqq_u8(bytes, vld1q_u8(reinterpret_cast<const std::uint8_t*>(sentinel.data())));
+            };
+            const auto combine = [](uint8x16_t a, uint8x16_t b) { return vorrq_u8(a, b); };
+#endif
+            const auto quotes = matches(sentinels.v_quote);
+            const auto special = combine(
+                combine(quotes, matches(sentinels.v_delim)),
+                combine(matches(sentinels.v_cr), matches(sentinels.v_lf)));
+
+#if defined(CSV_SIMD_AVX2)
+            result.special = static_cast<std::uint32_t>(_mm256_movemask_epi8(special));
+            result.quotes = static_cast<std::uint32_t>(_mm256_movemask_epi8(quotes));
+#elif defined(CSV_SIMD_SSE2)
+            result.special = static_cast<std::uint32_t>(_mm_movemask_epi8(special));
+            result.quotes = static_cast<std::uint32_t>(_mm_movemask_epi8(quotes));
+#else
+            const auto packed = pack_neon_masks(special, quotes);
+            result.special = packed & 0xffffu;
+            result.quotes = packed >> 16;
+#endif
+            return result;
+        }
+
+        // Reuse only the block containing pos in one immutable chunk with fixed sentinels.
+        // Reset block_end to zero before a new chunk. The DFA owns all quote
+        // transitions and may advance over multiple bytes between calls.
+        CSV_FORCE_INLINE size_t find_next_non_special(
+            csv::string_view data, size_t pos, const SentinelVecs& sentinels,
+            bool quoted, StructuralMasks& masks
+        ) noexcept {
+            if (pos >= data.size()) return pos;
+            if (pos < masks.block_end && masks.block_end - pos <= SIMD_BLOCK_SIZE) {
+                const size_t offset = pos - (masks.block_end - SIMD_BLOCK_SIZE);
+                const std::uint32_t remaining = (quoted ? masks.quotes : masks.special) >> offset;
+                if (remaining) return pos + first_mask_bit(remaining);
+                pos = masks.block_end;
+            }
+
+            while (data.size() - pos >= SIMD_BLOCK_SIZE) {
+                masks = classify_csv_block(data.data(), pos, sentinels);
+                const std::uint32_t mask = quoted ? masks.quotes : masks.special;
+                if (mask) return pos + first_mask_bit(mask);
+                pos = masks.block_end;
+            }
+            return pos; // The caller handles the sub-lane tail.
+        }
+#endif
+
+        // The writer and uncached readers stop at every sentinel. The caller
+        // handles the tail and any sentinel that is ordinary text in context.
+        inline size_t find_next_non_special(
+            csv::string_view data,
+            size_t pos,
+            const SentinelVecs& sentinels
+        ) noexcept
+        {
+#if defined(CSV_SIMD_AVX2) || defined(CSV_SIMD_SSE2) || defined(CSV_SIMD_NEON)
+            StructuralMasks masks;
+            pos = find_next_non_special(data, pos, sentinels, false, masks);
+#else
+            (void)data; (void)sentinels;
+#endif
+            return pos;
+        }
+    }
+}
+
+#if CSV_ENABLE_THREADS
+ 
+#include <condition_variable>
+
+namespace csv {
+    namespace internals {
+        template<typename T>
+        size_t drain_front_batches(
+            std::deque<std::vector<T>>& batches,
+            size_t& front_index,
+            size_t& size,
+            std::vector<T>& out,
+            size_t max_items
+        ) {
+            const size_t drain_count = size < max_items ? size : max_items;
+            size_t remaining = drain_count;
+
+            out.reserve(out.size() + drain_count);
+
+            while (remaining > 0) {
+                auto& batch = batches.front();
+                const size_t available = batch.size() - front_index;
+                const size_t take = available < remaining ? available : remaining;
+                const auto first_offset = static_cast<typename std::vector<T>::difference_type>(front_index);
+                const auto take_offset = static_cast<typename std::vector<T>::difference_type>(take);
+                auto first = batch.begin() + first_offset;
+                auto last = first + take_offset;
+
+                out.insert(
+                    out.end(),
+                    std::make_move_iterator(first),
+                    std::make_move_iterator(last)
+                );
+
+                front_index += take;
+                size -= take;
+                remaining -= take;
+
+                while (!batches.empty() && front_index >= batches.front().size()) {
+                    batches.pop_front();
+                    front_index = 0;
+                }
+            }
+
+            return drain_count;
+        }
+    }
+}
+
+namespace csv {
+    namespace internals {
+        /** A std::deque wrapper which allows multiple read and write threads to concurrently
+         *  access it along with providing read threads the ability to wait for the deque
+         *  to become populated.
+         *
+         *  Concurrency strategy: writer-side mutations (push_back/pop_front) are locked;
+         *  hot-path flags (empty/is_waitable) are atomic; inspect() is the synchronized
+         *  observation path for tests and diagnostics. Keep inspect() as a local
+         *  ThreadSafeDeque affordance instead of promoting a generic queue-view type
+         *  into the parser queue concept.
+         */
+        template<typename T>
+        class ThreadSafeDeque {
+        public:
+            ThreadSafeDeque(size_t notify_size = 100) : _notify_size(notify_size) {}
+
+            ThreadSafeDeque(const ThreadSafeDeque& other) {
+                std::lock_guard<std::mutex> lock{ other._lock };
+                this->batches_ = other.batches_;
+                this->front_index_ = other.front_index_;
+                this->size_ = other.size_;
+                this->_notify_size = other._notify_size;
+                this->_is_empty.store(other._is_empty.load(std::memory_order_acquire), std::memory_order_release);
+                this->_is_waitable.store(other._is_waitable.load(std::memory_order_acquire), std::memory_order_release);
+            }
+
+            ThreadSafeDeque(const std::deque<T>& source) : ThreadSafeDeque() {
+                std::vector<T> rows;
+                rows.reserve(source.size());
+                for (const auto& row : source) {
+                    rows.push_back(row);
+                }
+                if (!rows.empty()) {
+                    this->batches_.push_back(std::move(rows));
+                    this->size_ = source.size();
+                }
+                this->_is_empty.store(source.empty(), std::memory_order_release);
+            }
+
+            bool empty() const noexcept {
+                return this->_is_empty.load(std::memory_order_acquire);
+            }
+
+            void push_back(T&& item) {
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                std::vector<T> batch;
+                batch.push_back(std::move(item));
+                this->batches_.push_back(std::move(batch));
+                this->size_++;
+                this->_is_empty.store(false, std::memory_order_release);
+
+                if (this->size_ >= _notify_size) {
+                    this->_cond.notify_all();
+                }
+            }
+
+            void append_rows(std::vector<T>&& rows) {
+                if (rows.empty()) {
+                    return;
+                }
+
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                this->size_ += rows.size();
+                this->batches_.push_back(std::move(rows));
+                this->_is_empty.store(false, std::memory_order_release);
+
+                if (this->size_ >= _notify_size) {
+                    this->_cond.notify_all();
+                }
+            }
+
+            T pop_front() noexcept {
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                return this->pop_front_locked();
+            }
+
+            /** Pop the next item and transfer any remaining items in its batch.
+             *
+             *  When transferring a batch, index points to its first unread item.
+             *  A singleton pop leaves both output arguments untouched.
+             */
+            T pop_front_with_batch(std::vector<T>& batch, size_t& index) noexcept {
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                if (this->batches_.front().size() - this->front_index_ == 1) {
+                    return this->pop_front_locked();
+                }
+                this->take_front_batch_locked(batch, index);
+                return std::move(batch[index++]);
+            }
+
+            /** Detach the next vector batch or gather leading singletons up to the limit.
+             *  The queue must be nonempty and the limit positive.
+             *  Returns true when a whole vector batch was transferred directly.
+             */
+            bool detach_front_batch(std::vector<T>& batch, size_t& index, size_t limit) {
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                if (this->batches_.front().size() - this->front_index_ > 1) {
+                    this->take_front_batch_locked(batch, index);
+                    return true;
+                }
+                batch.clear();
+                index = 0;
+                const size_t count = this->leading_singletons_locked(limit);
+                drain_front_batches(this->batches_, this->front_index_, this->size_, batch, count);
+                this->mark_empty_if_drained();
+                return false;
+            }
+
+            /** Copy the front item without removing it.
+             *
+             *  Returns false when the queue is empty. The copy and emptiness
+             *  check share one critical section so the consumer observes a
+             *  coherent front item while the producer appends rows.
+             */
+            bool try_copy_front(T& item) const {
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                if (this->size_ == 0) {
+                    return false;
+                }
+
+                item = this->batches_.front()[this->front_index_];
+                return true;
+            }
+
+            /** Move up to @p max_items rows into a caller-owned batch buffer under one lock.
+             *
+             *  This is the preferred consumer path for chunked reads: it preserves queue
+             *  semantics while amortizing mutex traffic across many rows. Complete queued
+             *  batches are moved as contiguous spans; per-row moves only remain when the
+             *  requested limit splits a batch.
+             */
+            size_t drain_front(std::vector<T>& out, size_t max_items) {
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                const size_t drain_count = drain_front_batches(
+                    this->batches_,
+                    this->front_index_,
+                    this->size_,
+                    out,
+                    max_items
+                );
+
+                this->mark_empty_if_drained();
+
+                return drain_count;
+            }
+
+            /** Invoke @p callback with a synchronized copy of queued rows.
+             *
+             *  Intended for tests and diagnostics that need stable indexed
+             *  observation without exposing unsynchronized random access. The
+             *  plain vector snapshot is deliberate: callers do not need to know
+             *  whether the underlying queue is batch-backed, and RowDequeLike
+             *  should not grow a custom inspection-view abstraction.
+             */
+            template<typename Callback>
+            void inspect(Callback&& callback) const {
+                std::vector<T> snapshot;
+                {
+                    std::lock_guard<std::mutex> lock{ this->_lock };
+                    snapshot.reserve(this->size_);
+
+                    bool first_batch = true;
+                    for (const auto& batch : this->batches_) {
+                        const size_t start = first_batch ? this->front_index_ : 0;
+                        first_batch = false;
+
+                        for (size_t i = start; i < batch.size(); ++i) {
+                            snapshot.push_back(batch[i]);
+                        }
+                    }
+                }
+
+                std::forward<Callback>(callback)(snapshot);
+            }
+
+            /** Returns true if a thread is actively pushing items to this deque */
+            bool is_waitable() const noexcept {
+                return this->_is_waitable.load(std::memory_order_acquire);
+            }
+
+            void wait() {
+                if (!is_waitable()) {
+                    return;
+                }
+
+                std::unique_lock<std::mutex> lock{ this->_lock };
+                this->_cond.wait(lock, [this] { return this->size_ >= _notify_size || !this->is_waitable(); });
+                lock.unlock();
+            }
+
+            size_t size() const noexcept {
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                return this->size_;
+            }
+
+            /** Tell listeners that this deque is actively being pushed to */
+            void notify_all() {
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                this->_is_waitable.store(true, std::memory_order_release);
+                this->_cond.notify_all();
+            }
+
+            void kill_all() {
+                std::lock_guard<std::mutex> lock{ this->_lock };
+                this->_is_waitable.store(false, std::memory_order_release);
+                this->_cond.notify_all();
+            }
+
+        private:
+            std::atomic<bool> _is_empty{ true };      // Lock-free empty() check
+            std::atomic<bool> _is_waitable{ false };  // Lock-free is_waitable() check
+            size_t _notify_size;
+            mutable std::mutex _lock;
+            std::condition_variable _cond;
+            std::deque<std::vector<T>> batches_;
+            size_t front_index_ = 0;
+            size_t size_ = 0;
+
+            size_t leading_singletons_locked(size_t limit) const noexcept {
+                const size_t available = std::min(this->size_, limit);
+                // The serial parser produces only singleton batches.
+                if (this->size_ == this->batches_.size()) return available;
+                size_t count = 1;
+                for (auto next = std::next(this->batches_.begin());
+                     count < available && next != this->batches_.end() && next->size() == 1; ++next) {
+                    ++count;
+                }
+                return count;
+            }
+
+            void take_front_batch_locked(std::vector<T>& batch, size_t& index) noexcept {
+                batch = std::move(this->batches_.front());
+                index = this->front_index_;
+                this->size_ -= batch.size() - this->front_index_;
+                this->batches_.pop_front();
+                this->front_index_ = 0;
+                this->mark_empty_if_drained();
+            }
+
+            T pop_front_locked() noexcept {
+                T item = std::move(this->batches_.front()[this->front_index_]);
+                this->front_index_++;
+                this->size_--;
+                this->discard_exhausted_front_batch();
+                this->mark_empty_if_drained();
+                return item;
+            }
+
+            void mark_empty_if_drained() noexcept {
+                if (this->size_ == 0) {
+                    this->_is_empty.store(true, std::memory_order_release);
+                }
+            }
+
+            void discard_exhausted_front_batch() noexcept {
+                while (!this->batches_.empty() && this->front_index_ >= this->batches_.front().size()) {
+                    this->batches_.pop_front();
+                    this->front_index_ = 0;
+                }
+            }
+        };
+    }
+}
+
+#endif
+ 
+namespace csv {
+    namespace internals {
+        template<class T> class ReaderQueue;
+
+        /** Consumer-owned FIFO. A synchronous reader exhausts one window
+         *  before starting the next. Keep its storage for the next window,
+         *  and use the same cursor for detached background batches.
+         */
+        template<typename T>
+        class SingleThreadDeque {
+        public:
+            SingleThreadDeque(size_t = 100) {}
+            SingleThreadDeque(const std::deque<T>& source)
+                : records_(source.begin(), source.end()) {}
+
+            bool empty() const noexcept { return index_ == records_.size(); }
+            size_t size() const noexcept { return records_.size() - index_; }
+
+            void push_back(T&& item) {
+                if (empty()) clear();
+                records_.push_back(std::move(item));
+            }
+
+            void append_rows(std::vector<T>&& rows) {
+                if (rows.empty()) return;
+                if (empty()) {
+                    records_ = std::move(rows);
+                    index_ = 0;
+                    return;
+                }
+                records_.insert(records_.end(), std::make_move_iterator(rows.begin()),
+                    std::make_move_iterator(rows.end()));
+            }
+
+            T pop_front() { return std::move(take_front()); }
+
+            /** Copy the front item without removing it. */
+            bool try_copy_front(T& item) const {
+                if (empty()) return false;
+                item = records_[index_];
+                return true;
+            }
+
+            /** Move up to @p max_items rows into a caller-owned batch buffer. */
+            size_t drain_front(std::vector<T>& out, size_t max_items) {
+                const size_t count = size() < max_items ? size() : max_items;
+                out.reserve(out.size() + count);
+                for (size_t i = 0; i < count; ++i)
+                    out.push_back(pop_front());
+                return count;
+            }
+
+            bool is_waitable() const noexcept { return waitable_; }
+            void wait() {}
+            void notify_all() { waitable_ = true; }
+            void kill_all() { waitable_ = false; }
+
+            // A chunk consumer can move directly from the current slot.
+            T& take_front() noexcept { return records_[index_++]; }
+            void clear() noexcept { records_.clear(); index_ = 0; }
+
+        private:
+            friend class ReaderQueue<T>;
+            std::vector<T> records_;
+            size_t index_ = 0;
+            bool waitable_ = false;
+        };
+    }
+}
+
+#ifdef CSV_HAS_CXX20
+#include <concepts>
+#endif
+
+namespace csv {
+    namespace internals {
+#if !CSV_ENABLE_THREADS
+    template<typename T>
+    using ThreadSafeDeque = SingleThreadDeque<T>;
+#endif
+
+#ifdef CSV_HAS_CXX20
+        // This concept is intentionally limited to parser queue semantics.
+        // Diagnostics such as ThreadSafeDeque::inspect() stay out of the
+        // contract so single-threaded and threaded queues can use different
+        // storage without inventing a generic inspection-view abstraction.
+        template<typename Q, typename T>
+        concept RowDequeLike = requires(Q q, const Q cq, T item, size_t n, std::vector<T> batch) {
+            { Q(100) };
+            { q.push_back(std::move(item)) } -> std::same_as<void>;
+            { q.append_rows(std::move(batch)) } -> std::same_as<void>;
+            { q.pop_front() } -> std::same_as<T>;
+            { cq.try_copy_front(item) } -> std::same_as<bool>;
+            { q.drain_front(batch, n) } -> std::same_as<size_t>;
+            { cq.empty() } -> std::same_as<bool>;
+            { cq.is_waitable() } -> std::same_as<bool>;
+            { q.wait() } -> std::same_as<void>;
+            { q.notify_all() } -> std::same_as<void>;
+            { q.kill_all() } -> std::same_as<void>;
+            { cq.size() } -> std::same_as<size_t>;
+        };
+
+            static_assert(RowDequeLike<SingleThreadDeque<int>, int>, "SingleThreadDeque must satisfy RowDequeLike contract");
+#if CSV_ENABLE_THREADS
+            static_assert(RowDequeLike<ThreadSafeDeque<int>, int>, "ThreadSafeDeque must satisfy RowDequeLike contract");
+#else
+            static_assert(RowDequeLike<ThreadSafeDeque<int>, int>, "Selected ThreadSafeDeque alias must satisfy RowDequeLike contract");
+#endif
+#endif
+    }
+}
+
+namespace csv {
+    namespace internals {
+        constexpr size_t UNINITIALIZED_FIELD = static_cast<size_t>(-1);
+
+        /** Helper constexpr function to initialize an array with all the elements set to value. */
+        template<typename OutArray, typename T = typename OutArray::type>
+        CSV_CONST CONSTEXPR_17 OutArray arrayToDefault(T&& value)
+        {
+            OutArray a {};
+            for (auto& e : a)
+                 e = value;
+            return a;
+        }
+
+        /** Create a vector v where each index i corresponds to the
+         *  ASCII number for a character and, v[i + 128] labels it according to
+         *  the CSVReader::ParseFlags enum
+         */
+        CSV_CONST CONSTEXPR_17 ParseFlagMap make_parse_flags(char delimiter) {
+            auto ret = arrayToDefault<ParseFlagMap>(ParseFlags::NOT_SPECIAL);
+            ret[delimiter + CHAR_OFFSET] = ParseFlags::DELIMITER;
+            ret['\r' + CHAR_OFFSET] = ParseFlags::CARRIAGE_RETURN;
+            ret['\n' + CHAR_OFFSET] = ParseFlags::NEWLINE;
+            return ret;
+        }
+
+        /** Create a vector v where each index i corresponds to the
+         *  ASCII number for a character and, v[i + 128] labels it according to
+         *  the CSVReader::ParseFlags enum
+         */
+        CSV_CONST CONSTEXPR_17 ParseFlagMap make_parse_flags(char delimiter, char quote_char) {
+            std::array<ParseFlags, 256> ret = make_parse_flags(delimiter);
+            ret[quote_char + CHAR_OFFSET] = ParseFlags::QUOTE;
+            return ret;
+        }
+
+        inline char infer_char_for_flag(
+            const ParseFlagMap& parse_flags,
+            ParseFlags target,
+            char fallback
+        ) noexcept {
+            for (size_t i = 0; i < parse_flags.size(); ++i) {
+                if (parse_flags[i] == target) {
+                    return static_cast<char>(static_cast<int>(i) - CHAR_OFFSET);
+                }
+            }
+
+            return fallback;
+        }
+
+        inline char infer_delimiter(const ParseFlagMap& parse_flags) noexcept {
+            return infer_char_for_flag(parse_flags, ParseFlags::DELIMITER, ',');
+        }
+
+        // fallback is returned when no QUOTE flag exists in parse_flags (e.g. no_quote mode).
+        // Pass the delimiter so SIMD stops there instead of on a byte that is NOT_SPECIAL.
+        inline char infer_quote_char(const ParseFlagMap& parse_flags, char fallback = '"') noexcept {
+            return infer_char_for_flag(parse_flags, ParseFlags::QUOTE, fallback);
+        }
+
+        /** Create a vector v where each index i corresponds to the
+         *  ASCII number for a character c and, v[i + 128] is true if
+         *  c is a whitespace character
+         */
+        CSV_CONST CONSTEXPR_17 WhitespaceMap make_ws_flags(const char* ws_chars, size_t n_chars) {
+            auto ret = arrayToDefault<WhitespaceMap>(false);
+            for (size_t j = 0; j < n_chars; j++) {
+                ret[ws_chars[j] + CHAR_OFFSET] = true;
+            }
+            return ret;
+        }
+
+        inline WhitespaceMap make_ws_flags(const std::vector<char>& flags) {
+            return make_ws_flags(flags.data(), flags.size());
+        }
+
+        /** Explicit DFA state at a parse boundary.
+         *
+         *  This is intentionally about parser control flow, not field metadata.
+         *  `pending_quote` represents the ambiguous case where a chunk ended at
+         *  a quote while already inside a quoted field; the next byte determines
+         *  whether that quote closes the field, escapes a quote, or is kept as
+         *  non-strict literal content.
+         */
+        struct ParserDFAState {
+            ParserDFAState() noexcept = default;
+            ParserDFAState(
+                bool quote_escape,
+                bool pending_quote = false,
+                bool pending_linefeed = false
+            ) noexcept
+                : quote_escape(quote_escape),
+                  pending_quote(pending_quote),
+                  pending_linefeed(pending_linefeed) {}
+
+            bool quote_escape = false;
+            bool pending_quote = false;
+            bool pending_linefeed = false;
+        };
+
+        inline bool parser_dfa_state_equal(ParserDFAState lhs, ParserDFAState rhs) noexcept {
+            return lhs.quote_escape == rhs.quote_escape
+                && lhs.pending_quote == rhs.pending_quote
+                && lhs.pending_linefeed == rhs.pending_linefeed;
+        }
+
+        struct ParserChunkOptions {
+            ParserChunkOptions() noexcept = default;
+            explicit ParserChunkOptions(
+                ParserDFAState initial_state,
+                size_t source_start = 0
+            ) noexcept
+                : initial_state(initial_state),
+                  source_start(source_start) {}
+
+            ParserDFAState initial_state;
+            size_t source_start = 0;
+        };
+
+        struct ParserChunkResult {
+            enum : size_t { no_row = static_cast<size_t>(-1) };
+
+            ParserChunkResult() noexcept = default;
+            ParserChunkResult(
+                ParserDFAState initial_state,
+                ParserDFAState ending_state,
+                size_t complete_prefix_length,
+                size_t first_row_raw_end = no_row
+            ) noexcept
+                : initial_state(initial_state),
+                  ending_state(ending_state),
+                  complete_prefix_length(complete_prefix_length),
+                  first_row_raw_end(first_row_raw_end) {}
+
+            ParserDFAState initial_state;
+            ParserDFAState ending_state;
+            size_t complete_prefix_length = 0;
+            /** Window-relative end of the first emitted row, excluding its terminator. */
+            size_t first_row_raw_end = no_row;
+        };
+
+        struct CSVParseWindowResult {
+            /** Source bytes fully consumed by this window, including skipped_prefix_length. */
+            size_t complete_prefix_length = 0;
+
+            /** Leading source bytes consumed without being parsed (a UTF-8 BOM). */
+            size_t skipped_prefix_length = 0;
+
+            /** Whether this window produced at least one complete row. */
+            bool completed_row() const noexcept {
+                return this->complete_prefix_length > this->skipped_prefix_length;
+            }
+        };
+    }
+
+    /** Standard type for storing collection of rows. */
+    using RowCollection = internals::ThreadSafeDeque<CSVRow>;
+
+    namespace internals {
+        inline size_t compact_doubled_quotes(
+            csv::string_view field,
+            char* out,
+            const ParseFlagMap& parse_flags
+        ) noexcept {
+#if defined(CSV_SIMD_AVX2) || defined(CSV_SIMD_SSE2) || defined(CSV_SIMD_NEON)
+            const size_t n = field.size();
+            if (n >= 16 && n <= 64 && parse_flags['"' + CHAR_OFFSET] == ParseFlags::QUOTE) {
+                const char* src = field.data();
+                const auto quotes = field_quote_mask(src, n);
+                std::uint64_t pairs = quotes & (quotes >> 1);
+                size_t read = 0, used = 0;
+                while (pairs) {
+                    const auto low = static_cast<std::uint32_t>(pairs);
+                    const unsigned pos = low ? first_mask_bit(low)
+                        : 32 + first_mask_bit(static_cast<std::uint32_t>(pairs >> 32));
+                    const size_t bytes = pos + 1 - read;
+                    std::memcpy(out + used, src + read, bytes);
+                    used += bytes;
+                    read = pos + 2;
+                    // Never pair the second quote again in a longer run.
+                    pairs &= ~(std::uint64_t(3) << pos);
+                }
+                if (read < n) std::memcpy(out + used, src + read, n - read);
+                return used + (n - read);
+            }
+#endif
+            size_t length = 0;
+            size_t i = 0;
+            while (i < field.size()) {
+                const bool doubled_quote = parse_flags[field[i] + CHAR_OFFSET] == ParseFlags::QUOTE
+                    && i + 1 < field.size()
+                    && parse_flags[field[i + 1] + CHAR_OFFSET] == ParseFlags::QUOTE;
+                out[length++] = field[i];
+                i += doubled_quote ? 2 : 1;
+            }
+            return length;
+        }
+
+        template<class Sink>
+        inline void csv_push_row(Sink& sink, CSVRow&& row) {
+            sink.push_back(std::move(row));
+        }
+
+        template<class Row>
+        inline void csv_append_rows(internals::ThreadSafeDeque<Row>& sink, std::vector<Row>&& rows) {
+            sink.append_rows(std::move(rows));
+        }
+
+        template<class Row>
+        inline void csv_append_rows(std::vector<Row>& sink, std::vector<Row>&& rows) {
+            if (rows.empty()) {
+                return;
+            }
+
+            sink.reserve(sink.size() + rows.size());
+            for (auto& row : rows) {
+                sink.push_back(std::move(row));
+            }
+        }
+
+        /** Store the completed fields in chunk-owned storage, then publish a CSVRow view. */
+        template<typename RowSink, bool EagerClassify>
+        class CSVRowOutput {
+        public:
+            using Sink = RowSink;
+
+            void set_output(Sink& output) noexcept { output_ = &output; }
+            Sink& output() noexcept { return *output_; }
+            const RawCSVDataPtr& block() const noexcept { return arena_.owner(); }
+            void release_chunk() noexcept {
+                arena_.release();
+                input_ = {};
+                owner_.reset();
+            }
+
+            void begin_chunk(csv::string_view bytes, std::shared_ptr<void> owner, size_t source_start,
+                    const ParseFlagMap& flags, const WhitespaceMap& whitespace, bool trim,
+                    const ColNamesPtr& names) {
+                input_ = bytes;
+                owner_ = std::move(owner);
+                flags_ = &flags;
+                trim_ = trim ? &whitespace : nullptr;
+                arena_.reset(names, source_start, EagerClassify, bytes.size());
+            }
+
+            CSV_FORCE_INLINE void push_field(size_t row_start, size_t column, size_t start, size_t length, bool doubled) {
+                csv::string_view value(input_.data() + row_start + start, length);
+                if (trim_) value = get_trimmed(value, *trim_);
+                char* out = arena_.prepare(column, value.size());
+                if (!out) return;
+                size_t n = value.size();
+                if (doubled) n = compact_doubled_quotes(value, out, *flags_);
+                else if (n) std::memcpy(out, value.data(), n);
+                arena_.commit(column, n);
+            }
+
+            CSV_FORCE_INLINE void end_row(size_t start, size_t raw_end, size_t width) {
+                auto record = arena_.finish(width);
+                if (!record) {
+                    if (output_) csv_push_row(*output_, CSVRow{});
+                    return;
+                }
+                const auto& block = arena_.owner();
+                IF_CONSTEXPR (EagerClassify) {
+                    auto& sidecar = block->field_scalars;
+                    Packed::store(record - 4, static_cast<uint32_t>(sidecar.size()));
+                    for (size_t i = 0; i < width; ++i)
+                        sidecar.emplace_back(classify_field_scalar(Packed::field(record, width, i)));
+                }
+                CSVRow row(block, start, record, width, raw_end - start);
+                if (output_) csv_push_row(*output_, std::move(row));
+            }
+
+        private:
+            Sink* output_ = nullptr;
+            PackedWriter arena_;
+            std::shared_ptr<void> owner_;
+            csv::string_view input_;
+            const ParseFlagMap* flags_ = nullptr;
+            const WhitespaceMap* trim_ = nullptr;
+        };
+
+        /** Shared byte scanner, with synchronous field and record hooks on its output policy.
+         *
+         *  Field offsets are relative to their record, while record offsets are relative
+         *  to the window. The caller keeps the bytes alive through the scan. An
+         *  output policy that publishes views must retain the owner with those results.
+         */
+        template<typename OutputPolicy>
+        class CSVScanner {
+        public:
+            using RowSink = typename OutputPolicy::Sink;
+
+            CSVScanner() = default;
+
+            CSVScanner(
+                const CSVFormat& source_format,
+                const ColNamesPtr& col_names
+            ) : col_names_(col_names) {
+                // Only initialize the fields that are stable before format resolution.
+                // parse_flags_ and simd_sentinels_ are always set by resolve_format_from_head,
+                // so there is no point computing them here with a placeholder delimiter.
+                ws_flags_ = internals::make_ws_flags(
+                    source_format.trim_chars.data(), source_format.trim_chars.size()
+                );
+                has_ws_trimming_ = !source_format.trim_chars.empty();
+            }
+
+            CSVScanner(
+                const ParseFlagMap& parse_flags,
+                const WhitespaceMap& ws_flags,
+                OutputPolicy output_policy = OutputPolicy()
+            ) : parse_flags_(parse_flags),
+                ws_flags_(ws_flags),
+                output_policy_(std::move(output_policy)) {
+                const char d = internals::infer_delimiter(parse_flags);
+                simd_sentinels_ = SentinelVecs(d, internals::infer_quote_char(parse_flags, d));
+                has_ws_trimming_ = std::any_of(ws_flags.begin(), ws_flags.end(), [](bool b) { return b; });
+            }
+
+            CSVScanner(
+                const ParseFlagMap& parse_flags,
+                const WhitespaceMap& ws_flags,
+                const ColNamesPtr& col_names
+            ) : CSVScanner(parse_flags, ws_flags) {
+                this->col_names_ = col_names;
+            }
+
+            /** Indicate the last block of data has been parsed. */
+            void end_feed() {
+                this->finish_eof();
+            }
+
+            CONSTEXPR_17 ParseFlags parse_flag(const char ch) const noexcept {
+                return parse_flags_.data()[ch + CHAR_OFFSET];
+            }
+
+            CONSTEXPR_17 ParseFlags compound_parse_flag(const char ch) const noexcept {
+                return quote_escape_flag(parse_flag(ch), this->quote_escape_);
+            }
+
+            void set_output(RowSink& output) noexcept {
+                this->output_policy_.set_output(output);
+            }
+
+            RowSink& output() noexcept {
+                return this->output_policy_.output();
+            }
+
+            OutputPolicy& output_policy() noexcept { return this->output_policy_; }
+
+            void release_chunk() noexcept { this->output_policy_.release_chunk(); }
+
+            /** Seed the DFA state for the next parse call. */
+            void reset_with_initial_state(ParserDFAState state) noexcept {
+                this->initial_state_ = state;
+            }
+
+            /** Convenience overload for callers that only care about quote state. */
+            void reset_with_initial_state(bool starts_in_quoted, bool in_escape = false) noexcept {
+                this->reset_with_initial_state(ParserDFAState{ starts_in_quoted, in_escape });
+            }
+
+            /** Return the DFA state observed when the most recent parse call stopped. */
+            ParserDFAState ending_state() const noexcept {
+                return this->ending_state_;
+            }
+
+            ParserChunkResult parse_chunk(
+                csv::string_view chunk,
+                std::shared_ptr<void> owner
+            ) {
+                return this->parse_prepared_chunk(
+                    chunk,
+                    std::move(owner),
+                    ParserChunkOptions(this->initial_state_)
+                );
+            }
+
+            ParserChunkResult parse_chunk(
+                csv::string_view chunk,
+                std::shared_ptr<void> owner,
+                const ParserChunkOptions& options
+            ) {
+                return this->parse_prepared_chunk(chunk, std::move(owner), options);
+            }
+
+            ParserChunkResult parse_chunk(
+                csv::string_view chunk,
+                std::shared_ptr<void> owner,
+                RowSink& output
+            ) {
+                return this->parse_chunk(
+                    chunk,
+                    std::move(owner),
+                    output,
+                    ParserChunkOptions(this->initial_state_)
+                );
+            }
+
+            ParserChunkResult parse_chunk(
+                csv::string_view chunk,
+                std::shared_ptr<void> owner,
+                RowSink& output,
+                size_t source_start
+            ) {
+                return this->parse_chunk(
+                    chunk,
+                    std::move(owner),
+                    output,
+                    ParserChunkOptions(this->initial_state_, source_start)
+                );
+            }
+
+            ParserChunkResult parse_chunk(
+                csv::string_view chunk,
+                std::shared_ptr<void> owner,
+                RowSink& output,
+                const ParserChunkOptions& options
+            ) {
+                this->set_output(output);
+                return this->parse_prepared_chunk(
+                    chunk,
+                    std::move(owner),
+                    options
+                );
+            }
+
+            /** Parse at most max_rows records, including an unterminated record at EOF. */
+            ParserChunkResult parse_prefix(
+                csv::string_view chunk,
+                std::shared_ptr<void> owner,
+                RowSink& output,
+                const ParserChunkOptions& options,
+                size_t max_rows,
+                bool source_exhausted
+            ) {
+                this->set_output(output);
+                this->prepare_chunk(chunk, std::move(owner), options);
+                return this->parse_prepared_prefix(options.initial_state, max_rows, source_exhausted);
+            }
+
+            /** Resume at a completed record boundary in the same chunk, reporting offsets relative to that boundary. */
+            ParserChunkResult resume_prefix(RowSink& output, bool source_exhausted) {
+                this->set_output(output);
+                const size_t previous_row_start = this->row_start_;
+                this->first_row_raw_end_ = ParserChunkResult::no_row;
+                auto result = this->parse_prepared_prefix(this->current_dfa_state(), 1, source_exhausted);
+                result.complete_prefix_length -= previous_row_start;
+                if (result.first_row_raw_end != ParserChunkResult::no_row) {
+                    result.first_row_raw_end -= previous_row_start;
+                }
+                return result;
+            }
+
+        protected:
+            void set_parse_flags(const ParseFlagMap& parse_flags, char delimiter, char quote_char) {
+                this->parse_flags_ = parse_flags;
+                this->simd_sentinels_ = SentinelVecs(delimiter, quote_char);
+            }
+
+            /** @name Current Parser State */
+            ///@{
+            ColNamesPtr col_names_ = nullptr;
+
+            /** Precomputed SIMD broadcast vectors for find_next_non_special. */
+            SentinelVecs simd_sentinels_;
+            StructuralMasks structural_masks_;
+
+            /** An array where the (i + 128)th slot gives the ParseFlags for ASCII character i. */
+            ParseFlagMap parse_flags_;
+            ///@}
+
+            const WhitespaceMap& whitespace_flags() const noexcept {
+                return this->ws_flags_;
+            }
+
+        private:
+            /** An array where the (i + 128)th slot determines whether ASCII character i should
+             *  be trimmed.
+             */
+            WhitespaceMap ws_flags_;
+
+            /** True when at least one whitespace trim character is configured.
+             *  Used to skip trim loops entirely in the common no-trim case.
+             */
+            bool has_ws_trimming_ = false;
+            bool quote_escape_ = false;
+            bool pending_quote_ = false;
+            bool pending_linefeed_ = false;
+            bool field_has_double_quote_ = false;
+            ParserDFAState initial_state_;
+            ParserDFAState ending_state_;
+
+            /** Where we are in the current data block. */
+            size_t data_pos_ = 0;
+
+            csv::string_view bytes_;
+            OutputPolicy output_policy_;
+            size_t row_start_ = 0;
+            size_t field_count_ = 0;
+            size_t first_row_raw_end_ = ParserChunkResult::no_row;
+            size_t field_start_ = UNINITIALIZED_FIELD;
+            size_t field_length_ = 0;
+            bool start_boundary_pending_ = false;
+
+            CONSTEXPR_17 bool ws_flag(const char ch) const noexcept {
+                return ws_flags_.data()[ch + CHAR_OFFSET];
+            }
+
+            template<bool Bounded>
+            void parse(size_t& remaining_rows) {
+                const auto& in = this->bytes_;
+
+                // Resolve any pending state from the previous chunk in speculative parsing
+                if (this->start_boundary_pending_) {
+                    this->resolve_pending_linefeed_at_start(in);
+                    this->resolve_pending_quote_at_start(in);
+                    this->start_boundary_pending_ = false;
+                }
+
+                // BEGIN PROTECTED DFA LOOP (checked by csv_parser_dfa_loop)
+                while (this->data_pos_ < in.size()) {
+                    const size_t raw_end = this->data_pos_;
+                    switch (compound_parse_flag(in[this->data_pos_])) {
+                    case ParseFlags::DELIMITER:
+                        this->push_field();
+                        this->data_pos_++;
+                        break;
+
+                    case ParseFlags::CARRIAGE_RETURN:
+                        if (this->data_pos_ + 1 == in.size()) {
+                            this->pending_linefeed_ = true;
+                            this->data_pos_++;
+                            this->finish_row(raw_end);
+                            IF_CONSTEXPR (Bounded) {
+                                if (--remaining_rows == 0) return;
+                            }
+                            break;
+                        }
+                        else if (parse_flag(in[this->data_pos_ + 1]) == ParseFlags::NEWLINE) {
+                            this->data_pos_++;
+                        }
+
+                        CSV_FALLTHROUGH;
+
+                    case ParseFlags::NEWLINE:
+                        this->data_pos_++;
+                        this->finish_row(raw_end);
+                        IF_CONSTEXPR (Bounded) {
+                            if (--remaining_rows == 0) return;
+                        }
+                        break;
+
+                    case ParseFlags::NOT_SPECIAL:
+                        this->parse_field();
+                        break;
+
+                    case ParseFlags::QUOTE_ESCAPE_QUOTE:
+                        if (data_pos_ + 1 == in.size()) {
+                            this->pending_quote_ = true;
+                            return;
+                        }
+                        else if (data_pos_ + 1 < in.size()) {
+                            auto next_ch = parse_flag(in[data_pos_ + 1]);
+                            if (next_ch >= ParseFlags::DELIMITER) {
+                                quote_escape_ = false;
+                                data_pos_++;
+                                break;
+                            }
+                            else if (next_ch == ParseFlags::QUOTE) {
+                                data_pos_ += 2;
+                                this->field_length_ += 2;
+                                this->field_has_double_quote_ = true;
+                                break;
+                            }
+                        }
+
+                        this->field_length_++;
+                        data_pos_++;
+                        break;
+
+                    default:
+                        if (this->field_length_ == 0) {
+                            quote_escape_ = true;
+                            data_pos_++;
+                            if (field_start_ == UNINITIALIZED_FIELD && data_pos_ < in.size() && !ws_flag(in[data_pos_]))
+                                field_start_ = data_pos_ - this->row_start_;
+                            break;
+                        }
+
+                        this->field_length_++;
+                        data_pos_++;
+                        break;
+                    }
+                }
+                // END PROTECTED DFA LOOP
+            }
+
+            void resolve_pending_quote_at_start(csv::string_view in) {
+                using internals::ParseFlags;
+
+                if (!this->pending_quote_ || this->data_pos_ >= in.size()) {
+                    return;
+                }
+
+                const ParseFlags next_ch = this->parse_flag(in[this->data_pos_]);
+                this->pending_quote_ = false;
+
+                if (next_ch >= ParseFlags::DELIMITER) {
+                    this->quote_escape_ = false;
+                    return;
+                }
+
+                if (next_ch == ParseFlags::QUOTE) {
+                    this->quote_escape_ = true;
+                    this->field_has_double_quote_ = true;
+                    this->field_length_++;
+                    this->data_pos_++;
+                    return;
+                }
+
+                this->quote_escape_ = true;
+                this->field_length_++;
+            }
+
+            void resolve_pending_linefeed_at_start(csv::string_view in) {
+                using internals::ParseFlags;
+
+                if (!this->pending_linefeed_ || this->data_pos_ >= in.size()) {
+                    return;
+                }
+
+                this->pending_linefeed_ = false;
+                if (this->parse_flag(in[this->data_pos_]) == ParseFlags::NEWLINE) {
+                    this->data_pos_++;
+                    this->row_start_ = this->data_pos_;
+                }
+            }
+
+            void parse_field() noexcept {
+                using internals::ParseFlags;
+                const auto& in = this->bytes_;
+
+                if (field_start_ == UNINITIALIZED_FIELD)
+                    field_start_ = data_pos_ - row_start_;
+
+                // The DFA already classified this byte as NOT_SPECIAL.
+                ++data_pos_;
+
+#if defined(CSV_SIMD_AVX2) || defined(CSV_SIMD_SSE2) || defined(CSV_SIMD_NEON)
+                data_pos_ = find_next_non_special(in, data_pos_, simd_sentinels_,
+                    quote_escape_, structural_masks_);
+#endif
+
+                while (data_pos_ < in.size() && compound_parse_flag(in[data_pos_]) == ParseFlags::NOT_SPECIAL)
+                    data_pos_++;
+
+                field_length_ = data_pos_ - (field_start_ + row_start_);
+            }
+
+            /** Finish parsing the current field. */
+            void push_field() {
+                const size_t field_start = this->field_start_ == UNINITIALIZED_FIELD
+                    ? 0
+                    : this->field_start_;
+                this->output_policy_.push_field(
+                    this->row_start_, this->field_count_, field_start,
+                    this->field_length_, this->field_has_double_quote_
+                );
+                ++this->field_count_;
+                this->field_has_double_quote_ = false;
+                this->field_start_ = UNINITIALIZED_FIELD;
+                this->field_length_ = 0;
+            }
+
+            void finish_row(size_t raw_end) {
+                if (this->field_length_ > 0
+                    || this->field_start_ != UNINITIALIZED_FIELD
+                    || this->field_count_ != 0) {
+                    this->push_field();
+                }
+                this->emit_row(raw_end, this->data_pos_);
+            }
+
+            void emit_row(size_t raw_end, size_t next_start) {
+                this->output_policy_.end_row(this->row_start_, raw_end, this->field_count_);
+                if (this->first_row_raw_end_ == ParserChunkResult::no_row) {
+                    this->first_row_raw_end_ = raw_end;
+                }
+                this->field_count_ = 0;
+                this->row_start_ = next_start;
+            }
+
+            void finish_eof() {
+                const bool empty_last_field = this->row_start_ < this->bytes_.size()
+                    && (parse_flag(this->bytes_.back()) == ParseFlags::DELIMITER
+                        || parse_flag(this->bytes_.back()) == ParseFlags::QUOTE);
+
+                if (this->field_length_ > 0 || empty_last_field) {
+                    this->push_field();
+                }
+
+                if (this->field_count_ != 0) {
+                    this->data_pos_ = this->bytes_.size();
+                    this->emit_row(this->data_pos_, this->data_pos_);
+                }
+            }
+
+            void prepare_chunk(
+                csv::string_view chunk,
+                std::shared_ptr<void> owner,
+                const ParserChunkOptions& options
+            ) {
+                this->bytes_ = chunk;
+                this->data_pos_ = 0;
+                // A new window may reuse the same allocation. resume_prefix()
+                // stays in the current window and can keep its remaining bits.
+                this->structural_masks_.block_end = 0;
+                this->row_start_ = 0;
+                this->field_count_ = 0;
+                this->field_start_ = UNINITIALIZED_FIELD;
+                this->field_length_ = 0;
+                this->field_has_double_quote_ = false;
+                this->first_row_raw_end_ = ParserChunkResult::no_row;
+                this->quote_escape_ = options.initial_state.quote_escape;
+                this->pending_quote_ = options.initial_state.pending_quote;
+                this->pending_linefeed_ = options.initial_state.pending_linefeed;
+                this->start_boundary_pending_ = true;
+                this->output_policy_.begin_chunk(
+                    chunk, std::move(owner), options.source_start, this->parse_flags_,
+                    this->ws_flags_, this->has_ws_trimming_, this->col_names_
+                );
+            }
+
+            ParserChunkResult parse_prepared_chunk(
+                csv::string_view chunk,
+                std::shared_ptr<void> owner,
+                const ParserChunkOptions& options
+            ) {
+                this->prepare_chunk(chunk, std::move(owner), options);
+                size_t remaining_rows = 0;
+                this->parse<false>(remaining_rows);
+                return this->finish_parse(options.initial_state);
+            }
+
+            ParserChunkResult parse_prepared_prefix(
+                ParserDFAState start_state, size_t max_rows, bool source_exhausted
+            ) {
+                if (max_rows != 0) {
+                    this->parse<true>(max_rows);
+                    if (source_exhausted && max_rows != 0) {
+                        this->finish_eof();
+                    }
+                }
+                return this->finish_parse(start_state);
+            }
+
+            ParserDFAState current_dfa_state() const noexcept {
+                return ParserDFAState{ this->quote_escape_, this->pending_quote_, this->pending_linefeed_ };
+            }
+
+            ParserChunkResult finish_parse(ParserDFAState start_state) {
+                this->ending_state_ = this->current_dfa_state();
+                this->initial_state_ = this->ending_state_.pending_linefeed
+                    ? this->ending_state_
+                    : ParserDFAState{};
+                return ParserChunkResult(start_state, this->ending_state_, this->row_start_, this->first_row_raw_end_);
+            }
+        };
+
+        template<typename Sink = RowCollection, bool EagerClassify = false>
+        using CSVParserCore = CSVScanner<CSVRowOutput<Sink, EagerClassify>>;
+    }
+}
+
+namespace csv {
+    namespace internals {
+        namespace memory {
+            class RawCSVQuoteArena {
+            public:
+                explicit RawCSVQuoteArena(size_t capacity) : capacity_(capacity) {}
+
+                size_t size() const noexcept { return used_; }
+
+                // A scanner consumes disjoint fields from one immutable slice.
+                // Even before compaction their lengths sum to at most its size.
+                // Allocate once on the first escape, before publishing its row.
+                // Only the producer accesses used_. Readers retain the returned
+                // pointers into completed ranges until the arena is destroyed.
+                CSV_FORCE_INLINE char* allocate_contiguous(size_t length) {
+                    assert(used_ <= capacity_ && length <= capacity_ - used_);
+                    if (used_ + length > committed_) commit(used_ + length);
+                    char* start = bytes_.get() + used_;
+                    used_ += length;
+                    return start;
+                }
+
+            private:
+                void commit(size_t required) {
+#if defined(_WIN32) && CSV_EXCEPTIONS_ENABLED
+                    // A retained row may pin a very large slice for a single
+                    // escape. Reserve its address range once, then commit only
+                    // the prefix we use. Keep small allocations on the heap.
+                    const size_t step = 256 * 1024;
+                    if (capacity_ > step) {
+                        if (!bytes_) {
+                            auto base = VirtualAlloc(nullptr, capacity_, MEM_RESERVE, PAGE_READWRITE);
+                            if (!base) throw std::bad_alloc();
+                            bytes_.get_deleter().reserved = true;
+                            bytes_.reset(static_cast<char*>(base));
+                        }
+                        const size_t extra = step - 1 - ((required - 1) % step);
+                        const size_t end = required + (std::min)(extra, capacity_ - required);
+                        if (!VirtualAlloc(bytes_.get() + committed_, end - committed_, MEM_COMMIT, PAGE_READWRITE))
+                            throw std::bad_alloc();
+                        committed_ = end;
+                        return;
+                    }
+#else
+                    (void)required;
+#endif
+                    bytes_.reset(new char[capacity_]);
+                    committed_ = capacity_;
+                }
+
+#if defined(_WIN32) && CSV_EXCEPTIONS_ENABLED
+                struct Release {
+                    // libstdc++ checks default construction before the enclosing class is complete.
+                    Release() noexcept : reserved(false) {}
+                    bool reserved;
+                    void operator()(char* p) const noexcept {
+                        if (reserved) VirtualFree(p, 0, MEM_RELEASE);
+                        else delete[] p;
+                    }
+                };
+                std::unique_ptr<char[], Release> bytes_;
+#else
+                std::unique_ptr<char[]> bytes_;
+#endif
+                size_t committed_ = 0;
+                size_t used_ = 0;
+                size_t capacity_;
+            };
+        }
+    }
+}
+
+namespace csv {
+    namespace internals {
+        namespace parser {
+            /** Synchronous callbacks into the binding's typed staging storage. */
+            struct BoundRowSink {
+                const std::vector<size_t>& columns;
+                std::shared_ptr<void>* views;
+                void* context;
+                void (*begin)(void*);
+                void (*field)(void*, size_t slot, csv::string_view);
+                void (*row)(void*, size_t width, csv::string_view raw, size_t source_offset);
+            };
+
+            class BoundOutput {
+            public:
+                using Sink = BoundRowSink;
+
+                void set_output(Sink& sink) noexcept { sink_ = &sink; }
+                Sink& output() noexcept { return *sink_; }
+
+                void begin_chunk(csv::string_view bytes, std::shared_ptr<void> owner, size_t source_start,
+                    const ParseFlagMap& parse_flags, const WhitespaceMap& ws_flags,
+                    bool has_ws_trimming, const ColNamesPtr&) {
+                    decoded_.reset();
+                    source_ = std::move(owner);
+                    bytes_ = bytes;
+                    source_start_ = source_start;
+                    parse_flags_ = &parse_flags;
+                    ws_flags_ = has_ws_trimming ? &ws_flags : nullptr;
+                    slot_ = 0;
+                    started_ = false;
+                }
+
+                // A serial scan can switch from numeric destinations to views
+                // without preparing another chunk. Keep stream buffers reusable
+                // when no view needs to retain them.
+                void resume_views(const std::shared_ptr<void>& owner) {
+                    if (!source_) source_ = owner;
+                }
+
+                void push_field(size_t row_start, size_t column, size_t start, size_t length, bool doubled) {
+                    if (slot_ == sink_->columns.size() || sink_->columns[slot_] != column) return;
+                    begin_row();
+                    auto field = bytes_.substr(row_start + start, length);
+                    if (doubled) {
+                        auto* out = decode_buffer(length);
+                        field = csv::string_view(out, compact_doubled_quotes(field, out, *parse_flags_));
+                    }
+                    if (ws_flags_) field = get_trimmed(field, *ws_flags_);
+                    sink_->field(sink_->context, slot_, field);
+                    ++slot_;
+                }
+
+                void end_row(size_t start, size_t end, size_t width) {
+                    begin_row();
+                    if (sink_->views) {
+                        if (decoded_) {
+                            if (*sink_->views != decoded_) *sink_->views = decoded_;
+                        } else if (*sink_->views != source_) {
+                            *sink_->views = source_;
+                        }
+                    }
+                    sink_->row(sink_->context, width, bytes_.substr(start, end - start), source_start_ + start);
+                    slot_ = 0;
+                    started_ = false;
+                }
+
+            private:
+                // Lazily attach stable decoded bytes to this source slice.
+                // Each scan owns its buffer, including speculative repairs.
+                // Later fields never move previously published views.
+                struct Decoded {
+                    Decoded(const std::shared_ptr<void>& input, size_t size) : source(input), quotes(size) {}
+                    std::shared_ptr<void> source;
+                    memory::RawCSVQuoteArena quotes;
+                };
+
+                char* decode_buffer(size_t length) {
+                    if (!sink_->views) {
+                        unescaped_.resize(length);
+                        return unescaped_.data();
+                    }
+                    if (!decoded_) decoded_ = std::make_shared<Decoded>(source_, bytes_.size());
+                    return decoded_->quotes.allocate_contiguous(length);
+                }
+
+                void begin_row() {
+                    if (started_) return;
+                    sink_->begin(sink_->context);
+                    started_ = true;
+                }
+
+                Sink* sink_ = nullptr;
+                csv::string_view bytes_;
+                size_t source_start_ = 0;
+                const ParseFlagMap* parse_flags_ = nullptr;
+                const WhitespaceMap* ws_flags_ = nullptr;
+                size_t slot_ = 0;
+                bool started_ = false;
+                std::vector<char> unescaped_;
+                std::shared_ptr<void> source_;
+                std::shared_ptr<Decoded> decoded_;
+            };
+
+            using BoundScanner = CSVScanner<BoundOutput>;
+
+            struct RecordSample {
+                size_t bytes = 0;
+                size_t rows = 0;
+            };
+
+            // Scan logical records without materializing fields or retaining the preview.
+            template<class Count>
+            RecordSample scan_row_widths(csv::string_view bytes, const ParseFlagMap& flags,
+                const WhitespaceMap& whitespace, bool finish, Count count) {
+                size_t nonempty = 0;
+                auto observe = [&](size_t width) {
+                    if (width) ++nonempty;
+                    count(width);
+                };
+                const std::vector<size_t> no_columns;
+                BoundRowSink sink{no_columns, nullptr, &observe, [](void*) {},
+                    [](void*, size_t, csv::string_view) {},
+                    [](void* counter, size_t width, csv::string_view, size_t) {
+                        (*static_cast<decltype(observe)*>(counter))(width);
+                    }};
+                BoundScanner scanner(flags, whitespace);
+                RecordSample sample;
+                sample.bytes = scanner.parse_chunk(bytes, {}, sink).complete_prefix_length;
+                // The guesser scores an unterminated tail. Only complete rows
+                // belong in the sample used to extrapolate vector capacity.
+                sample.rows = nonempty;
+                if (finish) scanner.end_feed();
+                return sample;
+            }
+        }
+    }
+}
+
+#if defined(__cpp_impl_reflection) && __cpp_impl_reflection >= 202506L
+#if __has_include(<meta>)
+#include <meta>
+#if defined(__cpp_lib_reflection) && __cpp_lib_reflection >= 202506L
+#define CSV_HAS_REFLECTION
+#endif
+#endif
+#endif
+
+namespace csv {
+    template<class... T> class CSVBinding;
+
+    /** Specialize for a record read directly by CSVReader.
+     *
+     *  Define `template<class Bind> static void columns(Bind bind)` and call
+     *  `bind(csv::column("header", &Record::member), ...)` once. A zero-based
+     *  physical column index can replace a header name. Members omitted from
+     *  the mapping keep their current values.
+     */
+    template<class Record> struct record_traits;
+
+    namespace internals {
+        struct ColumnSelection {
+            size_t index;
+            std::string name;
+            bool named;
+
+            bool resolve(const ColNames& schema, size_t& physical, CSVError& error) const {
+                physical = index;
+                if (named) {
+                    const int found = schema.index_of(name);
+                    if (found == CSV_NOT_FOUND)
+                        return fail(error, CSVErrorCode::ColumnNotFound,
+                            make_prefixed_message(ERROR_COLUMN_NOT_FOUND, name));
+                    physical = static_cast<size_t>(found);
+                }
+                return true;
+            }
+        };
+
+        template<class T>
+        struct ColumnBinding {
+            ColumnSelection selection;
+            T* destination;
+        };
+
+        template<class Record, class T>
+        struct RecordColumn {
+            ColumnSelection selection;
+            T Record::*member;
+        };
+
+        template<class T>
+        struct is_bound_timestamp : std::false_type {};
+
+        template<class Rep, class Period>
+        struct is_bound_timestamp<std::chrono::duration<Rep, Period>> : std::true_type {};
+
+        template<class Duration>
+        struct is_bound_timestamp<std::chrono::time_point<std::chrono::system_clock, Duration>>
+            : std::true_type {};
+
+        template<class T>
+        struct is_record_column_value : std::integral_constant<bool,
+            !std::is_const<T>::value && !std::is_volatile<T>::value &&
+            (std::is_arithmetic<T>::value || std::is_same<T, std::string>::value ||
+                std::is_same<T, csv::string_view>::value || is_bound_timestamp<T>::value)> {};
+
+        template<class Record, class = void>
+        struct has_record_traits : std::false_type {};
+
+        template<class Record>
+        struct has_record_traits<Record, csv::void_t<decltype(sizeof(record_traits<Record>))>>
+            : std::true_type {};
+
+        template<class T> T& binding_target(T*);
+        template<class T> T& binding_target(ColumnBinding<T>*);
+        template<class T> T& binding_target(const ColumnBinding<T>*);
+
+        template<class... Args>
+        using binding_for = CSVBinding<typename std::remove_reference<decltype(binding_target(
+            static_cast<typename std::remove_reference<Args>::type*>(nullptr)))>::type...>;
+
+        // Only records containing views need a handle to the backing chunk.
+        template<bool Views>
+        struct BoundViewOwner {
+            std::shared_ptr<void>* backing() noexcept { return nullptr; }
+        };
+
+        template<>
+        struct BoundViewOwner<true> {
+            std::shared_ptr<void>* backing() noexcept { return &owner; }
+            std::shared_ptr<void> owner;
+        };
+
+        inline CSVConversionError stage_bound_value(csv::string_view text, csv::string_view& value) {
+            value = text;
+            return CSVConversionError::None;
+        }
+
+        template<class T>
+        CSVConversionError stage_bound_value(csv::string_view text, T& value) {
+            return convert_field_span(text, value);
+        }
+
+        inline CSVConversionError stage_bound_value(csv::string_view text, std::string& value) {
+            value.assign(text.empty() ? "" : text.data(), text.size());
+            return CSVConversionError::None;
+        }
+
+        template<class T>
+        void commit_bound_value(T& destination, T& value) {
+            destination = value;
+        }
+
+        inline void commit_bound_value(std::string& destination, std::string& value) {
+            destination.swap(value);
+        }
+
+        template<class T>
+        CSV_FORCE_INLINE T& bound_destination(std::nullptr_t, T* destination) {
+            return *destination;
+        }
+
+        template<class Record, class T>
+        CSV_FORCE_INLINE T& bound_destination(Record* record, T Record::*member) {
+            return record->*member;
+        }
+
+        constexpr size_t bound_view_count(std::tuple<>*) { return 0; }
+
+        template<class First, class... Rest>
+        constexpr size_t bound_view_count(std::tuple<First, Rest...>*) {
+            return std::is_same<First, csv::string_view>::value +
+                bound_view_count(static_cast<std::tuple<Rest...>*>(nullptr));
+        }
+
+        inline bool fail_bound_read(CSVError& error, CSVErrorCode code,
+            size_t record, size_t column, const char* message) {
+            return fail(error, code, "Record " + std::to_string(record) +
+                ", column " + std::to_string(column) + ": " + message);
+        }
+    }
+
+    /** Select a zero-based physical column and a destination lvalue. */
+    template<class T>
+    internals::ColumnBinding<T> column(size_t index, T& destination) {
+        return { { index, {}, false }, std::addressof(destination) };
+    }
+
+    /** Select a column by name according to the reader's column-name policy. */
+    template<class T>
+    internals::ColumnBinding<T> column(csv::string_view name, T& destination) {
+        return { { 0, name.empty() ? std::string() : std::string(name.data(), name.size()), true },
+            std::addressof(destination) };
+    }
+
+    /** Select a zero-based physical column for a mapped record member. */
+    template<class Record, class T>
+    internals::RecordColumn<Record, T> column(size_t index, T Record::*member) {
+        return { { index, {}, false }, member };
+    }
+
+    /** Select a named column for a mapped record member. */
+    template<class Record, class T>
+    internals::RecordColumn<Record, T> column(csv::string_view name, T Record::*member) {
+        return { { 0, name.empty() ? std::string() : std::string(name.data(), name.size()), true },
+            member };
+    }
+
+    /** Reusable mapping from physical CSV columns to destination lvalues.
+     *
+     *  Obtain a binding from CSVReader. Destinations must outlive its use.
+     *  A successfully published string view stays valid until the next successful
+     *  read into the binding, or until the binding is replaced or destroyed.
+     *  Failed reads and EOF preserve the prior values and views.
+     */
+    template<class... T>
+    class CSVBinding {
+    public:
+        CSVBinding() = default;
+        CSVBinding(CSVBinding&&) = default;
+        CSVBinding& operator=(CSVBinding&&) = default;
+        CSVBinding(const CSVBinding&) = delete;
+        CSVBinding& operator=(const CSVBinding&) = delete;
+
+    private:
+        friend class CSVReader;
+
+        static constexpr size_t view_count = internals::bound_view_count(static_cast<std::tuple<T...>*>(nullptr));
+
+        struct Record : internals::BoundViewOwner<(view_count != 0)> {
+            std::tuple<T...> values{};
+            size_t width = 0;
+            size_t failed = sizeof...(T);
+#if CSV_ENABLE_THREADS
+            size_t source_offset = 0;
+            size_t raw_length = 0;
+#endif
+            CSVConversionError conversion = CSVConversionError::None;
+        };
+
+        struct Plan {
+            using Stage = void (*)(Record&, csv::string_view);
+
+            std::vector<size_t> columns;
+            std::array<size_t, sizeof...(T)> heads;
+            std::array<size_t, sizeof...(T)> next;
+            std::array<Stage, sizeof...(T)> stages;
+
+            void begin(Record& row) const noexcept {
+                row.failed = sizeof...(T);
+            }
+
+            void field(Record& row, size_t slot, csv::string_view text) const {
+                // Later arguments cannot replace the row's first conversion error.
+                for (size_t index = heads[slot]; index < row.failed; index = next[index])
+                    stages[index](row, text);
+            }
+
+            template<size_t I>
+            static void stage_value(Record& row, csv::string_view text) {
+                const auto conversion = internals::stage_bound_value(text, std::get<I>(row.values));
+                if (conversion != CSVConversionError::None) {
+                    row.failed = I;
+                    row.conversion = conversion;
+                }
+            }
+
+            void configure(const std::array<size_t, sizeof...(T)>& indices) {
+                columns.assign(indices.begin(), indices.end());
+                std::sort(columns.begin(), columns.end());
+                columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
+                heads.fill(sizeof...(T));
+                // Each physical slot links its destinations in binding argument order.
+                for (size_t i = indices.size(); i != 0;) {
+                    --i;
+                    const size_t slot = static_cast<size_t>(
+                        std::lower_bound(columns.begin(), columns.end(), indices[i]) - columns.begin());
+                    next[i] = heads[slot];
+                    heads[slot] = i;
+                }
+            }
+        };
+
+        bool matches(const internals::ColNamesPtr& schema) const noexcept {
+            return schema_ && schema_ == schema;
+        }
+
+        template<class... Args>
+        bool configure(const internals::ColNamesPtr& schema, CSVError& error, Args&&... args) {
+            static_assert(sizeof...(T) == sizeof...(Args), "Binding destination count mismatch.");
+            error.clear();
+            if (!schema || sizeof...(T) == 0)
+                return internals::fail_static(error, CSVErrorCode::InvalidArgument,
+                    "A binding requires a reader and at least one destination.");
+            CSVBinding candidate;
+            Plan plan;
+            if (!candidate.resolve<0>(*schema, error, plan, std::forward<Args>(args)...))
+                return false;
+            candidate.schema_ = schema;
+            plan.configure(candidate.indices_);
+            candidate.plan_ = std::make_shared<Plan>(std::move(plan));
+            *this = std::move(candidate);
+            return true;
+        }
+
+        template<size_t I>
+        bool resolve(const internals::ColNames&, CSVError&, Plan&) {
+            return true;
+        }
+
+        template<size_t I, class Arg, class... Args>
+        bool resolve(const internals::ColNames& schema, CSVError& error, Plan& plan,
+            Arg&& arg, Args&&... args) {
+            plan.stages[I] = &Plan::template stage_value<I>;
+            return resolve_column(schema, error, I, indices_[I], std::get<I>(destinations_),
+                std::forward<Arg>(arg)) &&
+                resolve<I + 1>(schema, error, plan, std::forward<Args>(args)...);
+        }
+
+        template<class Value>
+        static bool resolve_column(const internals::ColNames& schema, CSVError& error,
+            size_t, size_t& index, Value*& destination, const internals::ColumnBinding<Value>& descriptor) {
+            destination = descriptor.destination;
+            return descriptor.selection.resolve(schema, index, error);
+        }
+
+        template<class Row, class Value>
+        static bool resolve_column(const internals::ColNames& schema, CSVError& error,
+            size_t, size_t& index, Value*&, const internals::RecordColumn<Row, Value>& descriptor) {
+            static_assert(internals::is_record_column_value<Value>::value,
+                "A mapped record member must have a supported mutable field type.");
+            if (!descriptor.member)
+                return internals::fail_static(error, CSVErrorCode::InvalidArgument,
+                    "A record binding requires a non-null member pointer.");
+            return descriptor.selection.resolve(schema, index, error);
+        }
+
+        template<class Value>
+        static bool resolve_column(const internals::ColNames&, CSVError&,
+            size_t position, size_t& index, Value*& destination, Value& value) {
+            index = position;
+            destination = std::addressof(value);
+            return true;
+        }
+
+        internals::parser::BoundRowSink serial_sink() noexcept {
+            return { plan_->columns, staged_.backing(), this, &begin_serial_row, &stage_serial_field, &end_serial_row };
+        }
+
+        static void begin_serial_row(void* context) {
+            auto& binding = *static_cast<CSVBinding*>(context);
+            binding.plan_->begin(binding.staged_);
+        }
+
+        static void stage_serial_field(void* context, size_t slot, csv::string_view text) {
+            auto& binding = *static_cast<CSVBinding*>(context);
+            binding.plan_->field(binding.staged_, slot, text);
+        }
+
+        static void end_serial_row(void* context, size_t width, csv::string_view raw, size_t) {
+            auto& binding = *static_cast<CSVBinding*>(context);
+            binding.staged_.width = width;
+            binding.raw_ = raw;
+        }
+
+        template<class Publish>
+        bool convert_ordinary(size_t record, const CSVRow& row, CSVError& error, const Publish& publish) {
+            plan_->begin(staged_);
+            staged_.width = row.size();
+            IF_CONSTEXPR (view_count != 0) {
+                // Ordinary lookahead already owns the decoded record.
+                if (*staged_.backing() != row.data) *staged_.backing() = row.data;
+            }
+            const auto& columns = plan_->columns;
+            for (size_t slot = 0; slot < columns.size() && columns[slot] < row.size(); ++slot)
+                plan_->field(staged_, slot, row.get_field(columns[slot]));
+            return commit(record, staged_, error, publish);
+        }
+
+        template<class Publish>
+        bool commit(size_t record, Record& row, CSVError& error, const Publish& publish) {
+            // Diagnose the first failing binding argument, regardless of physical order.
+            if (plan_->columns.back() >= row.width) {
+                for (size_t i = 0; i < row.failed; ++i) {
+                    const size_t column = indices_[i];
+                    if (column >= row.width)
+                        return internals::fail_bound_read(error, CSVErrorCode::IndexOutOfBounds,
+                            record, column, "Selected column is absent from the record.");
+                }
+            }
+            if (row.failed < sizeof...(T))
+                return internals::fail_bound_read(error, CSVErrorCode::ConversionFailed,
+                    record, indices_[row.failed], csv_conversion_error_message(row.conversion));
+
+            publish(row);
+            return true;
+        }
+
+        template<class Target, class Destinations>
+        static CSV_FORCE_INLINE void publish_values(Record& row, std::shared_ptr<void>* published,
+            Target target, const Destinations& destinations) {
+            // A failed conversion must leave the last published chunk alive.
+            IF_CONSTEXPR (view_count != 0) {
+                if (*published != *row.backing()) *published = *row.backing();
+            }
+            publish_values<0>(row, target, destinations);
+        }
+
+        template<size_t I, class Target, class Destinations>
+        static typename std::enable_if<I == sizeof...(T)>::type
+        publish_values(Record&, Target, const Destinations&) {}
+
+        template<size_t I, class Target, class Destinations>
+        static CSV_FORCE_INLINE typename std::enable_if<I < sizeof...(T)>::type
+        publish_values(Record& row, Target target, const Destinations& destinations) {
+            internals::commit_bound_value(internals::bound_destination(target, std::get<I>(destinations)),
+                std::get<I>(row.values));
+            publish_values<I + 1>(row, target, destinations);
+        }
+
+        internals::ColNamesPtr schema_;
+        std::shared_ptr<const Plan> plan_;
+        std::array<size_t, sizeof...(T)> indices_{};
+        std::tuple<T*...> destinations_{};
+        std::shared_ptr<void> published_;
+        Record staged_{};
+        csv::string_view raw_;
+    };
+
+#ifdef CSV_HAS_REFLECTION
+    namespace internals {
+        template<class Record>
+        inline constexpr auto reflected_members = std::define_static_array(
+            std::meta::nonstatic_data_members_of(^^Record, std::meta::access_context::unchecked()));
+
+        template<std::meta::info Member, class... Renames>
+        csv::string_view reflected_column_name(const Renames&... renames) {
+            static_assert((0 + ... + (Member == Renames::first_type::value)) <= 1,
+                "A reflected member can be renamed only once.");
+            csv::string_view name = std::meta::identifier_of(Member);
+            ((Member == Renames::first_type::value ? (void)(name = renames.second) : (void)0), ...);
+            return name;
+        }
+
+        template<std::meta::info Member, class Record, class... Renames>
+        auto reflected_column(Record& record, const Renames&... renames) {
+            static_assert(std::meta::is_public(Member) && !std::meta::is_bit_field(Member),
+                "Reflected destinations must be public members that are not bit-fields.");
+            return column(reflected_column_name<Member>(renames...), record.[:Member:]);
+        }
+
+        template<class Reader, class Record, size_t... I, class... Renames>
+        auto bind_reflected_columns(const Reader& reader, CSVError& error, Record& record,
+            std::index_sequence<I...>, const Renames&... renames) {
+            static_assert(((std::meta::parent_of(Renames::first_type::value) == ^^Record) && ...),
+                "Every rename must refer to a direct member of the bound record type.");
+            return reader.try_bind_columns(error,
+                reflected_column<reflected_members<Record>[I]>(record, renames...)...);
+        }
+
+        template<class Reader, class Record, class... Renames>
+        auto bind_reflected_columns(const Reader& reader, CSVError& error, Record& record,
+            const Renames&... renames) {
+            static_assert(std::is_class_v<Record> && !std::is_const_v<Record>,
+                "A reflected record must be a mutable class or struct.");
+            return bind_reflected_columns(reader, error, record,
+                std::make_index_sequence<reflected_members<Record>.size()>{}, renames...);
+        }
+
+        template<std::meta::info Member>
+        constexpr bool is_reflected_record_column() {
+            using Value = typename [:std::meta::type_of(Member):];
+            return std::meta::is_public(Member) && !std::meta::is_bit_field(Member) &&
+                std::meta::has_identifier(Member) && is_record_column_value<Value>::value;
+        }
+
+        template<class Record, size_t... I>
+        constexpr bool has_reflected_record_columns(std::index_sequence<I...>) {
+            return sizeof...(I) != 0 &&
+                (is_reflected_record_column<reflected_members<Record>[I]>() && ...);
+        }
+
+        template<class Record, class Bind, size_t... I>
+        void bind_inferred_columns(Bind bind, std::index_sequence<I...>) {
+            bind(column(reflected_column_name<reflected_members<Record>[I]>(),
+                &[:reflected_members<Record>[I]:])...);
+        }
+    }
+
+    /** Override the header used for one member of a reflected record. */
+    template<std::meta::info Member>
+    auto rename(csv::string_view name) {
+        static_assert(std::meta::is_nonstatic_data_member(Member),
+            "A rename must refer to a non-static data member.");
+        return std::make_pair(std::integral_constant<std::meta::info, Member>{},
+            name.empty() ? std::string() : std::string(name.data(), name.size()));
+    }
+#endif
+
+    namespace internals {
+        template<class Record>
+        constexpr bool supports_record_read() {
+#ifdef CSV_HAS_REFLECTION
+            if constexpr (!std::is_class_v<Record> || std::is_const_v<Record> ||
+                std::is_volatile_v<Record>) {
+                return false;
+            } else if constexpr (has_record_traits<Record>::value) {
+                return true;
+            } else if constexpr (!requires { sizeof(Record); }) {
+                return false;
+            } else if constexpr (std::is_convertible_v<Record&, CSVRow&>) {
+                // Keep the ordinary CSVRow overload for callers already using it.
+                return false;
+            } else {
+                return has_reflected_record_columns<Record>(
+                    std::make_index_sequence<reflected_members<Record>.size()>{});
+            }
+#else
+            return std::is_class<Record>::value && !std::is_const<Record>::value &&
+                !std::is_volatile<Record>::value && has_record_traits<Record>::value;
+#endif
+        }
+
+        template<class Record, class Bind>
+        void bind_record_columns(Bind bind) {
+#ifdef CSV_HAS_REFLECTION
+            if constexpr (!has_record_traits<Record>::value) {
+                bind_inferred_columns<Record>(bind,
+                    std::make_index_sequence<reflected_members<Record>.size()>{});
+            } else
+#endif
+            {
+                record_traits<Record>::columns(bind);
+            }
+        }
+    }
+}
+
+namespace csv {
+    namespace internals {
+        /** Synchronous parsing writes directly to the consumer's FIFO.
+         *  A background producer instead publishes to shared_, from which
+         *  the consumer can detach a batch into the very same FIFO.
+         */
+        template<class T>
+        class ReaderQueue {
+        public:
+            explicit ReaderQueue(bool threaded = true)
+#if CSV_ENABLE_THREADS
+                : shared_(threaded ? new ThreadSafeDeque<T> : nullptr)
+#endif
+            { (void)threaded; }
+
+            SingleThreadDeque<T>& local() noexcept { return local_; }
+            ThreadSafeDeque<T>* shared() const noexcept {
+#if CSV_ENABLE_THREADS
+                return shared_.get();
+#else
+                return nullptr;
+#endif
+            }
+
+            bool has_rows() const noexcept { return !local_.empty() || (shared() && !shared()->empty()); }
+            size_t size() const noexcept { return local_.size() + (shared() ? shared()->size() : 0); }
+
+            bool is_waitable() const noexcept { return shared() && shared()->is_waitable(); }
+            void wait() { if (shared()) shared()->wait(); }
+            void notify_all() { if (shared()) shared()->notify_all(); }
+            void kill_all() { if (shared()) shared()->kill_all(); }
+
+            bool try_copy_front(T& item) const {
+                return local_.try_copy_front(item) || (shared() && shared()->try_copy_front(item));
+            }
+
+            T pop() {
+#if CSV_ENABLE_THREADS
+                if (local_.empty()) return shared_->pop_front_with_batch(local_.records_, local_.index_);
+#endif
+                return local_.pop_front();
+            }
+
+            // Called only after ensure_queued_rows succeeds.
+            size_t prepare_batch(size_t limit) {
+#if CSV_ENABLE_THREADS
+                if (local_.empty()) shared_->detach_front_batch(local_.records_, local_.index_, limit);
+#endif
+                return (std::min)(limit, local_.size());
+            }
+
+        private:
+            SingleThreadDeque<T> local_;
+#if CSV_ENABLE_THREADS
+            std::unique_ptr<ThreadSafeDeque<T>> shared_;
+#endif
+        };
+    }
 }
 
 #if !defined(__EMSCRIPTEN__)
@@ -6754,3386 +10602,9 @@ using shared_ummap_sink = basic_shared_mmap_sink<unsigned char>;
 #endif // MIO_SHARED_MMAP_HEADER
 
 #endif
- 
-#if !defined(CSV_NO_SIMD) && (defined(__AVX2__) || (defined(_MSC_VER) && defined(_M_AVX) && _M_AVX >= 2))
-#define CSV_SIMD_AVX2 1
-#elif !defined(CSV_NO_SIMD) && (defined(__SSE2__) || (defined(_MSC_VER) && (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))))
-#define CSV_SIMD_SSE2 1
-#elif !defined(CSV_NO_SIMD) && (defined(__ARM_NEON) || defined(__ARM_NEON__) || defined(__aarch64__) || defined(_M_ARM64))
-#define CSV_SIMD_NEON 1
-#endif
-
-#if defined(CSV_SIMD_AVX2) || defined(CSV_SIMD_SSE2)
-#include <immintrin.h>
-// _tzcnt_u32 in GCC/Clang headers is __attribute__(__target__("bmi")), which
-// requires -mbmi at the call site. __builtin_ctz has no such restriction and
-// emits BSF/TZCNT as the optimizer sees fit. MSVC's _tzcnt_u32 has no
-// equivalent restriction, so keep it there.
-#  ifdef _MSC_VER
-#    define CSV_TZCNT32(x) _tzcnt_u32(x)
-#  else
-#    define CSV_TZCNT32(x) static_cast<unsigned>(__builtin_ctz(x))
-#  endif
-#endif
-
-#if defined(CSV_SIMD_NEON)
-#  if defined(_MSC_VER)
-#    include <arm64_neon.h>
-#  else
-#    include <arm_neon.h>
-#  endif
-#endif
 
 namespace csv {
     namespace internals {
-        // Precomputed byte vectors for the four CSV sentinel bytes.
-        // Constructed once per parser instance and passed by const-ref into
-        // find_next_non_special, amortizing fill cost across every field scan.
-        //
-        // Keep the layout independent of the consuming target's ISA macros.
-        // CSVReader constructors are header-defined while parser methods live
-        // in csv.lib, so a consumer TU and the library TU must agree on this
-        // member layout even if only the library target was compiled with AVX2.
-        //
-        // Store byte arrays instead of __m256i/__m128i members so parser objects
-        // do not carry over-aligned SIMD members on MSVC. The scan function uses
-        // unaligned SIMD loads from these arrays.
-        //
-        // When no_quote mode is active, set quote_char = delimiter so that
-        // quote bytes are not mistakenly treated as sentinels (they are
-        // NOT_SPECIAL in that mode and must not cause SIMD to stop early).
-        struct SentinelVecs {
-            SentinelVecs() noexcept : SentinelVecs(',', '"') {}
-
-            SentinelVecs(char delimiter, char quote_char) noexcept {
-                v_delim.fill(delimiter);
-                v_quote.fill(quote_char);
-                v_lf.fill('\n');
-                v_cr.fill('\r');
-            }
-
-            std::array<char, 32> v_delim, v_quote, v_lf, v_cr;
-        };
-
-        static_assert(sizeof(SentinelVecs) == 128, "SentinelVecs layout must stay ISA-independent.");
-        static_assert(alignof(SentinelVecs) <= alignof(void*), "SentinelVecs must not require over-aligned allocation.");
-
-        // Free function — easy to unit test independently of CSVParserCore.
-        //
-        // SIMD-only fast-forward: skips pos forward past any bytes that are
-        // definitely not one of the four CSV sentinel characters. Stops as
-        // soon as a sentinel byte is found OR fewer bytes remain than one
-        // SIMD lane. The caller is responsible for the scalar tail loop.
-        //
-        // State-agnostic by design: stops conservatively at any sentinel byte
-        // regardless of quote_escape. Inside a quoted field, delimiter and
-        // newline bytes are NOT_SPECIAL under compound_parse_flag, so the
-        // outer DFA loop re-enters parse_field immediately at zero cost.
-        inline size_t find_next_non_special(
-            csv::string_view data,
-            size_t pos,
-            const SentinelVecs& sentinels
-        ) noexcept
-        {
-#if defined(CSV_SIMD_AVX2)
-            const __m256i v_delim = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sentinels.v_delim.data()));
-            const __m256i v_quote = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sentinels.v_quote.data()));
-            const __m256i v_lf    = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sentinels.v_lf.data()));
-            const __m256i v_cr    = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sentinels.v_cr.data()));
-
-            while (pos + 32 <= data.size()) {
-                __m256i bytes   = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data.data() + pos));
-                __m256i special = _mm256_cmpeq_epi8(bytes, v_delim);
-                special         = _mm256_or_si256(special, _mm256_cmpeq_epi8(bytes, v_quote));
-                special         = _mm256_or_si256(special, _mm256_cmpeq_epi8(bytes, v_lf));
-                special         = _mm256_or_si256(special, _mm256_cmpeq_epi8(bytes, v_cr));
-                int mask        = _mm256_movemask_epi8(special);
-
-                if (mask != 0)
-                    return pos + CSV_TZCNT32(static_cast<unsigned>(mask));
-                pos += 32;
-            }
-#elif defined(CSV_SIMD_SSE2)
-            const __m128i v_delim = _mm_loadu_si128(reinterpret_cast<const __m128i*>(sentinels.v_delim.data()));
-            const __m128i v_quote = _mm_loadu_si128(reinterpret_cast<const __m128i*>(sentinels.v_quote.data()));
-            const __m128i v_lf    = _mm_loadu_si128(reinterpret_cast<const __m128i*>(sentinels.v_lf.data()));
-            const __m128i v_cr    = _mm_loadu_si128(reinterpret_cast<const __m128i*>(sentinels.v_cr.data()));
-
-            while (pos + 16 <= data.size()) {
-                __m128i bytes   = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data.data() + pos));
-                __m128i special = _mm_cmpeq_epi8(bytes, v_delim);
-                special         = _mm_or_si128(special, _mm_cmpeq_epi8(bytes, v_quote));
-                special         = _mm_or_si128(special, _mm_cmpeq_epi8(bytes, v_lf));
-                special         = _mm_or_si128(special, _mm_cmpeq_epi8(bytes, v_cr));
-                int mask        = _mm_movemask_epi8(special);
-
-                if (mask != 0)
-                    return pos + CSV_TZCNT32(static_cast<unsigned>(mask));
-                pos += 16;
-            }
-#elif defined(CSV_SIMD_NEON)
-            const uint8x16_t v_delim = vld1q_u8(reinterpret_cast<const uint8_t*>(sentinels.v_delim.data()));
-            const uint8x16_t v_quote = vld1q_u8(reinterpret_cast<const uint8_t*>(sentinels.v_quote.data()));
-            const uint8x16_t v_lf    = vld1q_u8(reinterpret_cast<const uint8_t*>(sentinels.v_lf.data()));
-            const uint8x16_t v_cr    = vld1q_u8(reinterpret_cast<const uint8_t*>(sentinels.v_cr.data()));
-
-            while (pos + 16 <= data.size()) {
-                const uint8x16_t bytes = vld1q_u8(reinterpret_cast<const uint8_t*>(data.data() + pos));
-                uint8x16_t special     = vceqq_u8(bytes, v_delim);
-                special                = vorrq_u8(special, vceqq_u8(bytes, v_quote));
-                special                = vorrq_u8(special, vceqq_u8(bytes, v_lf));
-                special                = vorrq_u8(special, vceqq_u8(bytes, v_cr));
-
-#if defined(__aarch64__) || defined(_M_ARM64)
-                if (vmaxvq_u8(special) == 0) {
-                    pos += 16;
-                    continue;
-                }
-#endif
-
-                uint8_t lanes[16];
-                vst1q_u8(lanes, special);
-                for (size_t i = 0; i < 16; ++i) {
-                    if (lanes[i] != 0)
-                        return pos + i;
-                }
-                pos += 16;
-            }
-#else
-            (void)data; (void)sentinels;
-#endif
-            return pos;
-        }
-    
-        struct ColNames;
-        using ColNamesPtr = std::shared_ptr<ColNames>;
-        using ConstColNamesPtr = std::shared_ptr<const ColNames>;
-
-        /** @struct ColNames
-             *  A data structure for handling column name information.
-             *
-             *  These are created by CSVReader and passed (via smart pointer)
-             *  to CSVRow objects it creates, thus
-             *  allowing for indexing by column name.
-             */
-        struct ColNames {
-        public:
-            ColNames() = default;
-            ColNames(const std::vector<std::string>& names) {
-                set_col_names(names);
-            }
-
-            const std::vector<std::string>& get_col_names() const noexcept {
-            return this->col_names;
-        }
-            void set_col_names(const std::vector<std::string>& cnames) {
-            this->col_names = cnames;
-            this->col_pos.clear();
-
-            for (size_t i = 0; i < cnames.size(); i++) {
-                if (this->_policy == csv::ColumnNamePolicy::CASE_INSENSITIVE) {
-                    // For case-insensitive lookup, cache a lowercase version
-                    // of the column name in the map
-                    std::string lower(cnames[i]);
-                    std::transform(lower.begin(), lower.end(), lower.begin(),
-                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    this->col_pos[lower] = i;
-                } else {
-                    this->col_pos[cnames[i]] = i;
-                }
-            }
-        }
-            int index_of(csv::string_view col_name) const {
-            if (this->_policy == csv::ColumnNamePolicy::CASE_INSENSITIVE) {
-                std::string lower(col_name);
-                std::transform(lower.begin(), lower.end(), lower.begin(),
-                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                auto pos = this->col_pos.find(lower);
-                return (pos != this->col_pos.end()) ? (int)pos->second : CSV_NOT_FOUND;
-            }
-
-            auto pos = this->col_pos.find(std::string(col_name));
-            return (pos != this->col_pos.end()) ? (int)pos->second : CSV_NOT_FOUND;
-        }
-
-            /** Sets the column name lookup policy.
-             *  Must be called before set_col_names() for CI policy to take effect.
-             */
-            void set_policy(csv::ColumnNamePolicy policy) {
-            this->_policy = policy;
-        }
-            csv::ColumnNamePolicy get_policy() const noexcept {
-            return this->_policy;
-        }
-
-            bool empty() const noexcept { return this->col_names.empty(); }
-            inline size_t size() const noexcept { return this->col_names.size(); }
-
-            /** Retrieve column name by index. Throws if index is out of bounds. */
-#if CSV_EXCEPTIONS_ENABLED
-            const std::string& operator[](size_t i) const {
-            if (i >= this->col_names.size())
-                throw_column_index_out_of_bounds();
-
-            return this->col_names[i];
-        }
-#endif
-
-        private:
-            std::vector<std::string> col_names;
-            std::unordered_map<std::string, size_t> col_pos;
-            csv::ColumnNamePolicy _policy = csv::ColumnNamePolicy::EXACT;
-        };
-    }
-}
-
-// For CSVField
-// For CSVField
-
-#ifdef CSV_HAS_CXX17
-#include <optional>
-#endif
-#ifdef CSV_HAS_CXX23
-#if defined(__has_include)
-#if __has_include(<expected>)
-#include <expected>
-#ifdef __cpp_lib_expected
-#define CSV_HAS_STD_EXPECTED
-#endif
-#endif
-#endif
-#endif
-#ifdef CSV_HAS_CXX20
-#include <ranges>
-#endif
- 
-namespace csv {
-    namespace internals {
-        /** Escape sequences for ASCII control characters that must be encoded in JSON. */
-        static const char* const json_control_escape_sequences[32] = {
-            "\\u0000", "\\u0001", "\\u0002", "\\u0003",
-            "\\u0004", "\\u0005", "\\u0006", "\\u0007",
-            "\\b",     "\\t",     "\\n",     "\\u000b",
-            "\\f",     "\\r",     "\\u000e", "\\u000f",
-            "\\u0010", "\\u0011", "\\u0012", "\\u0013",
-            "\\u0014", "\\u0015", "\\u0016", "\\u0017",
-            "\\u0018", "\\u0019", "\\u001a", "\\u001b",
-            "\\u001c", "\\u001d", "\\u001e", "\\u001f"
-        };
-
-        static const char* const json_quote_escape_sequence = "\\\"";
-        static const char* const json_backslash_escape_sequence = "\\\\";
-
-        CSV_CONST inline const char* json_escape_sequence(unsigned char c) noexcept {
-            if (c < 0x20) {
-                return json_control_escape_sequences[c];
-            }
-
-            if (c == '"') {
-                return json_quote_escape_sequence;
-            }
-
-            if (c == '\\') {
-                return json_backslash_escape_sequence;
-            }
-
-            return nullptr;
-        }
-
-        inline std::size_t json_extra_space(csv::string_view s) noexcept {
-            std::size_t result = 0;
-
-            for (csv::string_view::size_type i = 0; i < s.size(); ++i) {
-                const unsigned char c = static_cast<unsigned char>(s[i]);
-                const char* escape_sequence = json_escape_sequence(c);
-                if (escape_sequence) {
-                    result += std::strlen(escape_sequence) - 1;
-                }
-            }
-
-            return result;
-        }
-
-        inline void append_json_escaped(std::string& out, csv::string_view s) noexcept {
-            const std::size_t extra = json_extra_space(s);
-            if (extra == 0) {
-                out.append(s.data(), s.size());
-                return;
-            }
-
-            const std::size_t original_size = out.size();
-            out.resize(original_size + s.size() + extra);
-            char* dest = &out[original_size];
-            std::size_t pos = 0;
-
-            for (csv::string_view::size_type i = 0; i < s.size(); ++i) {
-                const unsigned char c = static_cast<unsigned char>(s[i]);
-                const char* escape_sequence = json_escape_sequence(c);
-                if (escape_sequence) {
-                    const std::size_t escape_length = std::strlen(escape_sequence);
-                    std::memcpy(dest + pos, escape_sequence, escape_length);
-                    pos += escape_length;
-                } else {
-                    dest[pos++] = static_cast<char>(c);
-                }
-            }
-        }
-
-        inline std::string json_escape_string(csv::string_view s) noexcept {
-            std::string out;
-            out.reserve(s.size() + json_extra_space(s));
-            append_json_escaped(out, s);
-            return out;
-        }
-
-        CSV_CONST inline bool is_ascii_space(char c) noexcept {
-            return c == ' ' || (c >= '\t' && c <= '\r');
-        }
-
-        /** Append a numeric field as a JSON number.
-         *
-         *  data_type() accepts surrounding whitespace, a '+' sign, leading zeros,
-         *  and a '.' without a digit on one side, none of which JSON allows.
-         */
-        inline void append_json_number(std::string& out, csv::string_view value) noexcept {
-            size_t first = 0;
-            size_t last = value.size();
-            while (first < last && is_ascii_space(value[first])) {
-                ++first;
-            }
-
-            while (last > first && is_ascii_space(value[last - 1])) {
-                --last;
-            }
-
-            if (first < last && (value[first] == '+' || value[first] == '-')) {
-                if (value[first] == '-') {
-                    out += '-';
-                }
-                ++first;
-            }
-
-            while (first + 1 < last
-                && value[first] == '0'
-                && value[first + 1] >= '0'
-                && value[first + 1] <= '9') {
-                ++first;
-            }
-
-            if (first < last && value[first] == '.') {
-                out += '0';
-            }
-
-            for (size_t i = first; i < last; ++i) {
-                out += value[i];
-                if (value[i] == '.' && (i + 1 == last || value[i + 1] < '0' || value[i + 1] > '9')) {
-                    out += '0';
-                }
-            }
-        }
-
-        /** JSON has no hexadecimal literal, so write 0x-prefixed integers in decimal. */
-        inline bool append_json_hex_integer(std::string& out, csv::string_view value) {
-            if (value.find_first_of("xX") == csv::string_view::npos) {
-                return false;
-            }
-
-            long long parsed = 0;
-            if (!classify_scalar::parse_hex(value.data(), value.data() + value.size(), parsed)) {
-                return false;
-            }
-
-            out += std::to_string(parsed);
-            return true;
-        }
-
-        class JsonConverter {
-        public:
-            JsonConverter() = default;
-            explicit JsonConverter(const std::vector<std::string>& column_names)
-                : column_names_(column_names) {
-                escaped_object_keys_.reserve(column_names_.size());
-                column_positions_.reserve(column_names_.size());
-
-                for (size_t i = 0; i < column_names_.size(); ++i) {
-                    escaped_object_keys_.push_back('"' + json_escape_string(column_names_[i]) + "\":");
-                    column_positions_[column_names_[i]] = i;
-                }
-            }
-
-            template<typename FieldAt>
-            std::string row_to_json(size_t field_count, FieldAt field_at) const {
-                return row_to_json_all(field_count, field_at);
-            }
-
-            template<typename FieldAt>
-            std::string row_to_json_array(size_t field_count, FieldAt field_at) const {
-                return row_to_json_array_all(field_count, field_at);
-            }
-
-            template<typename FieldAt>
-            std::string try_row_to_json(size_t field_count, FieldAt field_at,
-                const std::vector<std::string>& subset, CSVError& error) const {
-                error.clear();
-                return subset.empty() ? row_to_json_all(field_count, field_at)
-                    : row_to_json_subset(field_count, field_at, subset, error);
-            }
-
-            template<typename FieldAt>
-            std::string try_row_to_json_array(size_t field_count, FieldAt field_at,
-                const std::vector<std::string>& subset, CSVError& error) const {
-                error.clear();
-                return subset.empty() ? row_to_json_array_all(field_count, field_at)
-                    : row_to_json_array_subset(field_count, field_at, subset, error);
-            }
-
-#if CSV_EXCEPTIONS_ENABLED
-            template<typename FieldAt>
-            std::string row_to_json(size_t field_count, FieldAt field_at,
-                const std::vector<std::string>& subset) const {
-                CSVError error;
-                auto out = try_row_to_json(field_count, field_at, subset, error);
-                throw_error(error);
-                return out;
-            }
-
-            template<typename FieldAt>
-            std::string row_to_json_array(size_t field_count, FieldAt field_at,
-                const std::vector<std::string>& subset) const {
-                CSVError error;
-                auto out = try_row_to_json_array(field_count, field_at, subset, error);
-                throw_error(error);
-                return out;
-            }
-#endif
-
-        private:
-            template<typename FieldAt>
-            std::string row_to_json_all(size_t field_count, FieldAt field_at) const {
-                const size_t count = (field_count < escaped_object_keys_.size()) ? field_count : escaped_object_keys_.size();
-                std::string out = "{";
-
-                for (size_t i = 0; i < count; ++i) {
-                    out += escaped_object_keys_[i];
-                    this->append_json_value(out, field_at(i));
-                    if (i + 1 < count) {
-                        out += ',';
-                    }
-                }
-
-                out += '}';
-                return out;
-            }
-
-            template<typename FieldAt>
-            std::string row_to_json_subset(
-                size_t field_count,
-                FieldAt field_at,
-                const std::vector<std::string>& subset, CSVError& error
-            ) const {
-                std::string out = "{";
-                bool first = true;
-
-                for (const auto& column : subset) {
-                    const size_t index = this->index_of(column, error);
-                    if (error) return {};
-                    if (index >= field_count) {
-                        continue;
-                    }
-
-                    if (!first) {
-                        out += ',';
-                    }
-
-                    out += escaped_object_keys_[index];
-                    this->append_json_value(out, field_at(index));
-                    first = false;
-                }
-
-                out += '}';
-                return out;
-            }
-
-            template<typename FieldAt>
-            std::string row_to_json_array_all(size_t field_count, FieldAt field_at) const {
-                const size_t count = (field_count < column_names_.size()) ? field_count : column_names_.size();
-                std::string out = "[";
-
-                for (size_t i = 0; i < count; ++i) {
-                    this->append_json_value(out, field_at(i));
-                    if (i + 1 < count) {
-                        out += ',';
-                    }
-                }
-
-                out += ']';
-                return out;
-            }
-
-            template<typename FieldAt>
-            std::string row_to_json_array_subset(
-                size_t field_count,
-                FieldAt field_at,
-                const std::vector<std::string>& subset, CSVError& error
-            ) const {
-                std::string out = "[";
-                bool first = true;
-
-                for (const auto& column : subset) {
-                    const size_t index = this->index_of(column, error);
-                    if (error) return {};
-                    if (index >= field_count) {
-                        continue;
-                    }
-
-                    if (!first) {
-                        out += ',';
-                    }
-
-                    this->append_json_value(out, field_at(index));
-                    first = false;
-                }
-
-                out += ']';
-                return out;
-            }
-
-            void append_json_value(std::string& out, csv::string_view value) const {
-                const DataType type = internals::data_type(value);
-                if (type >= DataType::CSV_INT8 && type <= DataType::CSV_DOUBLE) {
-                    if (type > DataType::CSV_INT64 || !append_json_hex_integer(out, value)) {
-                        append_json_number(out, value);
-                    }
-                } else if (type == DataType::CSV_NULL) {
-                    out += "null";
-                } else {
-                    out += '"';
-                    append_json_escaped(out, value);
-                    out += '"';
-                }
-            }
-
-            size_t index_of(const std::string& column, CSVError& error) const {
-                const auto it = column_positions_.find(column);
-                if (it == column_positions_.end()) {
-                    fail(error, CSVErrorCode::ColumnNotFound,
-                        make_prefixed_message(ERROR_COLUMN_NOT_FOUND, column));
-                    return 0;
-                }
-
-                return it->second;
-            }
-
-            std::vector<std::string> column_names_;
-            std::vector<std::string> escaped_object_keys_;
-            std::unordered_map<std::string, size_t> column_positions_;
-        };
-    
-        namespace memory {
-            /** Stable sidecar storage for parser-time CSVFieldScalar values.
-             *
-             *  This intentionally mirrors RawCSVFieldList allocation semantics:
-             *  scalar values are stored in fixed-size blocks whose addresses stay
-             *  stable while the parser appends later fields from the same chunk.
-             *  Cross-thread visibility is provided by the row queue mutex plus
-             *  atomic size/block publication, matching RawCSVFieldList.
-             */
-            class CSVFieldScalarList {
-            public:
-                CSVFieldScalarList(size_t single_buffer_capacity = (size_t)(internals::PAGE_SIZE / sizeof(CSVFieldScalar))) :
-                    block_capacity_(single_buffer_capacity == 0 ? 1 : single_buffer_capacity) {
-                    const size_t max_fields = internals::CSV_CHUNK_SIZE_DEFAULT + 1;
-                    const size_t block_count = (max_fields + this->block_capacity_ - 1) / this->block_capacity_;
-                    this->blocks_.reserve(block_count);
-                    this->blocks_.resize(block_count);
-                }
-
-                CSVFieldScalarList(const CSVFieldScalarList&) = delete;
-
-                CSVFieldScalarList(CSVFieldScalarList&& other) noexcept
-                    : block_capacity_(other.block_capacity_),
-                      blocks_(std::move(other.blocks_)) {
-                    this->size_.store(other.size_.load(std::memory_order_acquire), std::memory_order_release);
-                    this->block_count_.store(other.block_count_.load(std::memory_order_acquire), std::memory_order_release);
-                    other.size_.store(0, std::memory_order_release);
-                    other.block_count_.store(0, std::memory_order_release);
-                }
-
-                void emplace_back(const CSVFieldScalar& scalar) {
-                    const size_t offset = this->size_.load(std::memory_order_acquire);
-                    const size_t page_no = offset / this->block_capacity_;
-                    const size_t buffer_idx = offset % this->block_capacity_;
-
-                    if (page_no >= this->block_count_.load(std::memory_order_acquire)) {
-                        this->allocate_block(page_no);
-                    }
-
-                    this->blocks_[page_no].get()[buffer_idx] = scalar;
-                    this->size_.store(offset + 1, std::memory_order_release);
-                }
-
-                size_t size() const noexcept {
-                    return this->size_.load(std::memory_order_acquire);
-                }
-
-                bool empty() const noexcept {
-                    return this->size() == 0;
-                }
-
-                void reserve_for_source_size(size_t source_size) {
-                    const size_t max_fields = source_size + 1;
-                    const size_t block_count = (max_fields + this->block_capacity_ - 1) / this->block_capacity_;
-                    if (block_count > this->blocks_.size()) {
-                        this->blocks_.resize(block_count);
-                    }
-                }
-
-                inline const CSVFieldScalar& operator[](size_t n) const {
-                    assert(n < this->size_.load(std::memory_order_acquire));
-                    const size_t page_no = n / this->block_capacity_;
-                    const size_t buffer_idx = n % this->block_capacity_;
-                    assert(page_no < this->block_count_.load(std::memory_order_acquire));
-                    return this->blocks_[page_no].get()[buffer_idx];
-                }
-
-            private:
-                size_t block_capacity_;
-                std::vector<std::unique_ptr<CSVFieldScalar[]>> blocks_;
-                std::atomic<size_t> size_{ 0 };
-                std::atomic<size_t> block_count_{ 0 };
-
-                void allocate_block(size_t page_no) {
-                    if (page_no >= this->blocks_.size()) {
-                        this->blocks_.resize((std::max)(page_no + 1, this->blocks_.size() * 2));
-                    }
-
-                    if (!this->blocks_[page_no]) {
-                        this->blocks_[page_no] = std::unique_ptr<CSVFieldScalar[]>(new CSVFieldScalar[this->block_capacity_]);
-                    }
-
-                    this->block_count_.store(page_no + 1, std::memory_order_release);
-                }
-            };
-        
-            /** Variable-size block arena used for quote realization bytes.
-             *
-             *  Quote fields can be larger than the default page and blocks may grow,
-             *  so this arena carries per-block metadata and resolves logical offsets
-             *  by binary search.
-             */
-            template<typename T>
-            class RawCSVBlockArena {
-            public:
-                struct Allocation {
-                    Allocation() : offset(0), data(nullptr) {}
-
-                    Allocation(CSVChunkIndex offset_, T* data_) : offset(offset_), data(data_) {}
-
-                    CSVChunkIndex offset = 0;
-                    T* data = nullptr;
-                };
-
-                explicit RawCSVBlockArena(size_t default_block_capacity, bool grow_blocks = true)
-                    : default_block_capacity_(default_block_capacity == 0 ? 1 : default_block_capacity),
-                      grow_blocks_(grow_blocks) {
-                    this->blocks_.reserve(1);
-                }
-
-                RawCSVBlockArena(const RawCSVBlockArena&) = delete;
-                RawCSVBlockArena& operator=(const RawCSVBlockArena&) = delete;
-
-                RawCSVBlockArena(RawCSVBlockArena&& other) noexcept
-                    : default_block_capacity_(other.default_block_capacity_),
-                      grow_blocks_(other.grow_blocks_),
-                      next_block_capacity_(other.next_block_capacity_),
-                      blocks_(std::move(other.blocks_)) {
-                    this->size_.store(other.size_.load(std::memory_order_acquire), std::memory_order_release);
-                    this->block_count_.store(other.block_count_.load(std::memory_order_acquire), std::memory_order_release);
-                    other.size_.store(0, std::memory_order_release);
-                    other.block_count_.store(0, std::memory_order_release);
-                }
-
-                RawCSVBlockArena& operator=(RawCSVBlockArena&& other) noexcept {
-                    if (this == &other) {
-                        return *this;
-                    }
-
-                    this->default_block_capacity_ = other.default_block_capacity_;
-                    this->grow_blocks_ = other.grow_blocks_;
-                    this->next_block_capacity_ = other.next_block_capacity_;
-                    this->blocks_ = std::move(other.blocks_);
-                    this->size_.store(other.size_.load(std::memory_order_acquire), std::memory_order_release);
-                    this->block_count_.store(other.block_count_.load(std::memory_order_acquire), std::memory_order_release);
-                    other.size_.store(0, std::memory_order_release);
-                    other.block_count_.store(0, std::memory_order_release);
-                    return *this;
-                }
-
-                template<class... Args>
-                T& emplace_back(Args&&... args) {
-                    Allocation allocation = this->allocate_contiguous(1);
-                    *allocation.data = T(std::forward<Args>(args)...);
-                    return *allocation.data;
-                }
-
-                Allocation allocate_contiguous(size_t count) {
-                    if (count == 0) {
-                        return Allocation{ this->checked_offset(this->size_.load(std::memory_order_acquire)), nullptr };
-                    }
-
-                    if (this->block_count_.load(std::memory_order_acquire) == 0
-                        || this->current_block().used.load(std::memory_order_acquire) + count > this->current_block().capacity) {
-                        this->allocate_block(count);
-                    }
-
-                    Block& block = this->current_block();
-                    const size_t block_used = block.used.load(std::memory_order_acquire);
-                    Allocation allocation{
-                        this->checked_offset(block.logical_start + block_used),
-                        block.values.get() + block_used
-                    };
-                    block.used.store(block_used + count, std::memory_order_release);
-                    this->size_.fetch_add(count, std::memory_order_release);
-                    return allocation;
-                }
-
-                T& operator[](size_t n) const {
-                    assert(n < this->size_.load(std::memory_order_acquire));
-                    const Block& block = this->find_block(n);
-                    return block.values.get()[n - block.logical_start];
-                }
-
-                size_t size() const noexcept {
-                    return this->size_.load(std::memory_order_acquire);
-                }
-
-                csv::string_view view(size_t offset, size_t length) const {
-                    if (length == 0) {
-                        return csv::string_view();
-                    }
-
-                    const Block& block = this->find_block(offset);
-                    assert(offset + length <= block.logical_start + block.used.load(std::memory_order_acquire));
-                    const size_t block_offset = offset - block.logical_start;
-                    return csv::string_view(block.values.get() + block_offset, length);
-                }
-
-                void reserve_blocks(size_t count) {
-                    if (count > this->blocks_.size()) {
-                        this->blocks_.resize(count);
-                    }
-                }
-
-            private:
-                struct Block {
-                    std::unique_ptr<T[]> values;
-                    size_t capacity = 0;
-                    std::atomic<size_t> used{ 0 };
-                    size_t logical_start = 0;
-                };
-
-                size_t default_block_capacity_;
-                bool grow_blocks_;
-                size_t next_block_capacity_ = 0;
-                std::vector<std::unique_ptr<Block>> blocks_;
-                std::atomic<size_t> size_{ 0 };
-                std::atomic<size_t> block_count_{ 0 };
-
-                CSVChunkIndex checked_offset(size_t value) const noexcept {
-                    assert(value <= CSV_CHUNK_INDEX_MAX);
-                    return static_cast<CSVChunkIndex>(value);
-                }
-
-                void allocate_block(size_t required_capacity) {
-                    const size_t block_count = this->block_count_.load(std::memory_order_acquire);
-                    if (block_count >= this->blocks_.size()) {
-                        this->blocks_.resize((std::max)(size_t(1), this->blocks_.size() * 2));
-                    }
-
-                    const size_t baseline = this->next_block_capacity_ == 0
-                        ? this->default_block_capacity_
-                        : this->next_block_capacity_;
-                    const size_t capacity = (std::max)(baseline, required_capacity);
-
-                    if (!this->blocks_[block_count]) {
-                        this->blocks_[block_count] = std::unique_ptr<Block>(new Block());
-                    }
-
-                    Block& block = *this->blocks_[block_count];
-                    block.values = std::unique_ptr<T[]>(new T[capacity]);
-                    block.capacity = capacity;
-                    block.used.store(0, std::memory_order_release);
-                    block.logical_start = this->size_.load(std::memory_order_acquire);
-
-                    if (required_capacity > baseline) {
-                        this->next_block_capacity_ = this->default_block_capacity_;
-                    }
-                    else if (this->grow_blocks_ && baseline < this->default_block_capacity_ * 4) {
-                        this->next_block_capacity_ = baseline * 2;
-                    }
-                    else {
-                        this->next_block_capacity_ = baseline;
-                    }
-
-                    this->block_count_.store(block_count + 1, std::memory_order_release);
-                }
-
-                Block& current_block() {
-                    const size_t block_count = this->block_count_.load(std::memory_order_acquire);
-                    return *this->blocks_[block_count - 1];
-                }
-
-                const Block& find_block(size_t offset) const {
-                    size_t low = 0;
-                    size_t high = this->block_count_.load(std::memory_order_acquire);
-                    while (low < high) {
-                        const size_t mid = low + (high - low) / 2;
-                        const Block& block = *this->blocks_[mid];
-                        if (offset < block.logical_start) {
-                            high = mid;
-                        }
-                        else if (offset >= block.logical_start + block.used.load(std::memory_order_acquire)) {
-                            low = mid + 1;
-                        }
-                        else {
-                            return block;
-                        }
-                    }
-
-                    assert(false && "RawCSVBlockArena offset out of range");
-                    return *this->blocks_[this->block_count_.load(std::memory_order_acquire) - 1];
-                }
-            };
-        
-            class RawCSVQuoteArena {
-            public:
-                RawCSVQuoteArena() : arena_(internals::PAGE_SIZE) {}
-
-                CSVChunkIndex append(csv::string_view bytes) {
-                    if (bytes.empty()) {
-                        return this->checked_offset(this->arena_.size());
-                    }
-
-                    auto allocation = this->arena_.allocate_contiguous(bytes.size());
-                    std::copy(bytes.begin(), bytes.end(), allocation.data);
-                    return allocation.offset;
-                }
-
-                RawCSVBlockArena<char>::Allocation allocate_contiguous(size_t length) {
-                    return this->arena_.allocate_contiguous(length);
-                }
-
-                csv::string_view view(size_t start, size_t length) const {
-                    return this->arena_.view(start, length);
-                }
-
-                void reserve_for_source_size(size_t source_size) {
-                    const size_t block_capacity = (source_size + internals::PAGE_SIZE - 1) / internals::PAGE_SIZE;
-                    this->arena_.reserve_blocks(block_capacity + 1);
-                }
-
-            private:
-                RawCSVBlockArena<char> arena_;
-
-                CSVChunkIndex checked_offset(size_t value) const noexcept {
-                    assert(value <= CSV_CHUNK_INDEX_MAX);
-                    return static_cast<CSVChunkIndex>(value);
-                }
-            };
-        
-            /** A barebones class used for describing CSV fields */
-            struct RawCSVField {
-                RawCSVField() = default;
-                RawCSVField(
-                    size_t _start,
-                    size_t _length,
-                    bool _is_realized = false
-                ) noexcept {
-                    assert(_start <= CSV_CHUNK_INDEX_MAX);
-                    assert(_length <= CSV_CHUNK_INDEX_MAX);
-                    start = static_cast<CSVChunkIndex>(_start);
-                    length = static_cast<CSVChunkIndex>(_length);
-                    is_realized = _is_realized;
-                }
-
-                /** Raw row-relative start, or quote-arena logical start when is_realized is true. */
-                CSVChunkIndex start = 0;
-
-                /** Field length in the selected backing storage. */
-                CSVChunkIndex length = 0;
-
-                /** True when start/length refer to RawCSVData::quote_arena instead of RawCSVData::data. */
-                bool is_realized = false;
-
-                CONSTEXPR bool has_realized_storage() const noexcept {
-                    return is_realized;
-                }
-            };
-        
-            /** A class used for efficiently storing RawCSVField objects and expanding as necessary
-             *
-             *  @par Implementation
-             *  Stores fields in fixed-size page-aligned chunks via a vector of
-             *  unique_ptr<RawCSVField[]> handles:
-             *   - This design provides better cache locality when accessing sequential fields in a row
-             *     as well as much lower memory allocation overhead.
-             *   - Fixed-size blocks allow direct division/modulo lookup; this intentionally
-             *     avoids the variable-block metadata needed by quote realization storage.
-             * 
-             *  @par Thread Safety
-             *  Cross-thread visibility for field contents is provided by the records
-             *  queue mutex in ThreadSafeDeque. The fixed arena publishes size/block
-             *  state with atomics so readers can safely resolve already-emitted rows
-             *  while the parser appends later fields from the same RawCSVData.
-             */
-            class RawCSVFieldList {
-            public:
-                /** Construct a RawCSVFieldList which allocates blocks of a certain size */
-                RawCSVFieldList(size_t single_buffer_capacity = (size_t)(internals::PAGE_SIZE / sizeof(RawCSVField))) :
-                    block_capacity_(single_buffer_capacity == 0 ? 1 : single_buffer_capacity) {
-                    const size_t max_fields = internals::CSV_CHUNK_SIZE_DEFAULT + 1;
-                    const size_t block_count = (max_fields + this->block_capacity_ - 1) / this->block_capacity_;
-                    this->blocks_.reserve(block_count);
-                    this->blocks_.resize(block_count);
-                }
-
-                // No copy constructor
-                RawCSVFieldList(const RawCSVFieldList& other) = delete;
-
-                // RawCSVFieldList may be moved with its backing blocks intact.
-                RawCSVFieldList(RawCSVFieldList&& other) noexcept
-                    : block_capacity_(other.block_capacity_),
-                      blocks_(std::move(other.blocks_)) {
-                    this->size_.store(other.size_.load(std::memory_order_acquire), std::memory_order_release);
-                    this->block_count_.store(other.block_count_.load(std::memory_order_acquire), std::memory_order_release);
-                    other.size_.store(0, std::memory_order_release);
-                    other.block_count_.store(0, std::memory_order_release);
-                }
-
-                template <class... Args>
-                void emplace_back(Args&&... args) {
-                    const size_t offset = this->size_.load(std::memory_order_acquire);
-                    const size_t page_no = offset / this->block_capacity_;
-                    const size_t buffer_idx = offset % this->block_capacity_;
-
-                    if (page_no >= this->block_count_.load(std::memory_order_acquire)) {
-                        this->allocate_block(page_no);
-                    }
-
-                    this->blocks_[page_no].get()[buffer_idx] = RawCSVField(std::forward<Args>(args)...);
-                    this->size_.store(offset + 1, std::memory_order_release);
-                }
-
-                size_t size() const noexcept {
-                    return this->size_.load(std::memory_order_acquire);
-                }
-
-                void reserve_for_source_size(size_t source_size) {
-                    const size_t max_fields = source_size + 1;
-                    const size_t block_count = (max_fields + this->block_capacity_ - 1) / this->block_capacity_;
-                    if (block_count > this->blocks_.size()) {
-                        this->blocks_.resize(block_count);
-                    }
-                }
-
-                /** Access a field by its index. This allows CSVRow objects to access fields
-                 *  without knowing internal implementation details of RawCSVFieldList.
-                 */
-                inline RawCSVField& operator[](size_t n) const {
-                    assert(n < this->size_.load(std::memory_order_acquire));
-                    const size_t page_no = n / this->block_capacity_;
-                    const size_t buffer_idx = n % this->block_capacity_;
-                    assert(page_no < this->block_count_.load(std::memory_order_acquire));
-                    return this->blocks_[page_no].get()[buffer_idx];
-                }
-
-            private:
-                size_t block_capacity_;
-                std::vector<std::unique_ptr<RawCSVField[]>> blocks_;
-                std::atomic<size_t> size_{ 0 };
-                std::atomic<size_t> block_count_{ 0 };
-
-                void allocate_block(size_t page_no) {
-                    if (page_no >= this->blocks_.size()) {
-                        this->blocks_.resize((std::max)(page_no + 1, this->blocks_.size() * 2));
-                    }
-
-                    if (!this->blocks_[page_no]) {
-                        this->blocks_[page_no] = std::unique_ptr<RawCSVField[]>(new RawCSVField[this->block_capacity_]);
-                    }
-
-                    this->block_count_.store(page_no + 1, std::memory_order_release);
-                }
-            };
-        }
-    
-        class JsonConverter;
-
-        using memory::CSVFieldScalarList;
-        using memory::RawCSVField;
-        using memory::RawCSVFieldList;
-        using memory::RawCSVQuoteArena;
-
-        /** A class for storing raw CSV data and associated metadata
-         * 
-         *  This structure is the bridge between the parser thread and the main thread.
-         *  Parser populates fields, data, and parse_flags; main thread reads via CSVRow.
-         */
-        struct RawCSVData {
-            std::shared_ptr<void> _data = nullptr;
-            csv::string_view data = "";
-
-            /** Absolute byte offset where this parsed chunk starts in the source. */
-            size_t source_start = 0;
-
-            internals::RawCSVFieldList fields;
-
-            /** Optional parser-time scalar sidecar; empty unless eager classification is enabled. */
-            internals::CSVFieldScalarList field_scalars;
-
-            /** Parser-time sidecar bytes for fields whose quoted contents contained doubled quotes. */
-            internals::RawCSVQuoteArena quote_arena;
-
-            /** Cached JSON converter for rows sharing this parsed backing storage. */
-            mutable internals::lazy_shared_ptr<JsonConverter> json_converter;
-
-            internals::ColNamesPtr col_names = nullptr;
-            internals::ParseFlagMap parse_flags;
-            internals::WhitespaceMap ws_flags;
-
-            /** True when at least one whitespace trim character is configured.
-             *  Used by get_field_impl() to skip trim work in the common no-trim case.
-             */
-            bool has_ws_trimming = false;
-
-            bool has_field_scalars() const noexcept {
-                return !this->field_scalars.empty();
-            }
-        };
-
-        using RawCSVDataPtr = std::shared_ptr<RawCSVData>;
-    
-        template<typename RowSink, typename ParsePolicy, typename FieldPolicy, typename RowPolicy>
-        class CSVParserCore;
-        struct CSVRowRowPolicy;
-        namespace parser {
-            class CSVParserDriverBase;
-        }
-        namespace speculative {
-            struct CSVRowFragment;
-        }
-
-        namespace data_frame { struct RowViewAccessor; }
-
-        static const std::string ERROR_NAN = "Not a number.";
-        static const std::string ERROR_OVERFLOW = "Overflow error.";
-        static const std::string ERROR_FLOAT_TO_INT =
-            "Attempted to convert a floating point value to an integral type.";
-        static const std::string ERROR_NEG_TO_UNSIGNED = "Negative numbers cannot be converted to unsigned types.";
-    
-        // Applied when CSVRow exposes a field view with configured whitespace trimming.
-        inline csv::string_view get_trimmed(csv::string_view sv, const WhitespaceMap& ws_flags) noexcept {
-            // Lazy trim only when requested
-            size_t start = 0;
-            while (start < sv.size() && ws_flags[sv[start] + CHAR_OFFSET]) {
-                ++start;
-            }
-
-            size_t end = sv.size();
-            while (end > start && ws_flags[sv[end - 1] + CHAR_OFFSET]) {
-                --end;
-            }
-
-            return sv.substr(start, end - start);
-        }
-    }
-
-    /**
-    * @class CSVField
-    * @brief Data type representing individual CSV values.
-    *        CSVFields can be obtained by using CSVRow::operator[]
-    *
-    * Ordinary queries and conversions are logically const: they may populate a
-    * private lazy cache, but preserve the field's text and interpretation.
-    * Custom decimal parsing explicitly changes interpretation and is non-const.
-    */
-    class CSVField {
-    public:
-        /** Constructs a CSVField from a string_view */
-        constexpr explicit CSVField(csv::string_view _sv) noexcept
-            : sv(_sv.data() ? _sv : csv::string_view("")) {}
-
-        CSVField(csv::string_view _sv, const internals::CSVFieldScalar& scalar) noexcept
-            : sv(_sv.data() ? _sv : csv::string_view("")),
-              type_(scalar.type) {
-            switch (scalar.type) {
-            case DataType::CSV_INT8:
-            case DataType::CSV_INT16:
-            case DataType::CSV_INT32:
-            case DataType::CSV_INT64:
-                this->value_.integer = scalar.integer;
-                break;
-            case DataType::CSV_DOUBLE:
-            case DataType::CSV_BIGINT:
-                this->value_.floating = scalar.floating;
-                break;
-            case DataType::CSV_TIMESTAMP:
-                this->value_.timestamp = scalar.timestamp;
-                break;
-            case DataType::CSV_BOOL:
-                this->value_.boolean = scalar.boolean;
-                break;
-            default:
-                break;
-            }
-        }
-
-        operator csv::string_view() const noexcept {
-            return this->sv;
-        }
-
-        operator std::string() const {
-            return std::string(this->sv);
-        }
-
-        /** Returns the value casted to the requested type, performing type checking before.
-        *
-        *  \par Valid options for T
-        *   - std::string or csv::string_view
-        *   - signed integral types (signed char, short, int, long int, long long int)
-        *   - unsigned integral types (unsigned char, unsigned short, unsigned int, unsigned long long)
-        *   - floating point types (float, double, long double)
-        *
-        *  \par Invalid conversions
-        *   - Converting non-numeric values to any numeric type
-        *   - Converting floating point values to integers
-        *   - Converting a large integer to a smaller type that will not hold it
-        *
-        *  @note    This method is capable of parsing scientific E-notation.
-        *           See @ref scalar_conversions for more details.
-        *
-        *  @throws  std::runtime_error Thrown if an invalid conversion is performed.
-        *
-        *  @warning Currently, conversions to floating point types are not
-        *           checked for loss of precision
-        *
-        *  @warning Returned string views borrow the source text. Retain a row
-        *           or field iterator for its parsing buffer, or request an owning
-        *           std::string or numeric value.
-        *
-        */
-#if CSV_EXCEPTIONS_ENABLED
-        template<typename T = std::string> T get() const {
-            T out{};
-            CSVConversionError err;
-            try_get(out, err);
-            if (err != CSVConversionError::None) throw std::runtime_error(csv_conversion_error_message(err));
-            return out;
-        }
-#endif
-
-#ifdef CSV_HAS_STD_EXPECTED
-        /**
-         * Return this field as T, preserving conversion failure as CSVConversionError.
-         *
-         * @return std::expected containing T on success, or CSVConversionError
-         *         describing why conversion failed.
-         *
-         * @note Requires C++23 and a standard library that provides std::expected.
-         *
-         * @sa CSVConversionError
-         * @sa csv_conversion_error_message()
-         */
-        template<typename T = std::string>
-        std::expected<T, CSVConversionError> as() const {
-            T out{};
-            CSVConversionError err;
-            try_get(out, err);
-            return (err != CSVConversionError::None)
-                ? std::expected<T, CSVConversionError>(std::unexpected(err))
-                : std::expected<T, CSVConversionError>(out);
-        }
-#endif
-
-        /** Non-throwing equivalent of get(). Applies the same type checks and conversions;
-         *  returns true and writes to @p out on success, or returns false without throwing.
-         *
-         *  @sa get() for the full description of valid types, conversion rules, and warnings.
-         *
-         *  Example:
-         *  @code
-         *  int value;
-         *  if (field.try_get(value)) {
-         *      // Use value safely
-         *  } else {
-         *      // Handle conversion failure
-         *  }
-         *  @endcode
-         */
-        template<typename T = std::string>
-        bool try_get(T& out) const noexcept {
-            CSVConversionError error;
-            return try_get(out, error);
-        }
-
-        /** Convert with the same rules as try_get(), retaining the failure reason.
-         *  On failure, out is unchanged and error identifies the conversion failure.
-         */
-        template<typename T>
-        bool try_get(T& out, CSVConversionError& error) const noexcept {
-            error = check_convert(out);
-            return error == CSVConversionError::None;
-        }
-
-#ifdef CSV_HAS_CXX17
-        /** @anchor CSVField_optional_conversion
-         *  Convert this field to std::optional<T>, returning std::nullopt when conversion fails.
-         *
-         *  This is a value-returning wrapper around try_get(), useful for C++17
-         *  callers that want non-throwing conversion without an output parameter.
-         *
-         *  @note Requires C++17 or later.
-         */
-        template<typename T>
-        operator std::optional<T>() const {
-            T out{};
-            return try_get(out) ? std::optional<T>(out) : std::nullopt;
-        }
-#endif
-
-        /** Parse a hexadecimal value, returning false if the value is not hex.
-         *  @tparam T An integral type (int, long, long long, etc.)
-         */
-        template<typename T = long long>
-        bool try_parse_hex(T& parsedValue) const {
-            static_assert(std::is_integral<T>::value,
-                "try_parse_hex only works with integral types (int, long, long long, etc.)");
-
-            return classify_scalar::parse_hex(this->sv.data(), this->sv.data() + this->sv.size(), parsedValue);
-        }
-
-        /** Attempts to parse a decimal (or integer) value using the given symbol,
-         *  returning `true` if the value is numeric.
-         *
-         *  @note This method also updates this field's type
-         *
-         */
-        bool try_parse_decimal(long double& dVal, const char decimalSymbol = '.') {
-        // If field has already been parsed to empty, no need to do it aagin:
-        if (this->type_ == DataType::CSV_NULL)
-                    return false;
-
-        if (this->type_ == DataType::UNKNOWN)
-            this->get_value();
-
-        if (this->type_ == DataType::CSV_NULL)
-            return false;
-
-        if (this->type_ == DataType::CSV_STRING || this->type_ == DataType::CSV_DOUBLE) {
-            double parsed_value = 0;
-            if (!classify_scalar::parse_float(this->sv.data(), this->sv.data() + this->sv.size(), parsed_value, decimalSymbol)) {
-                if (this->type_ == DataType::CSV_DOUBLE)
-                    this->type_ = DataType::CSV_STRING;
-                return false;
-            }
-
-            this->cache_parsed_value(DataType::CSV_DOUBLE, parsed_value);
-        }
-
-        // Integral types are not affected by decimalSymbol and need not be parsed again
-
-        // Either we already had an integral type before, or we we just got any numeric type now.
-        if (this->type_ >= DataType::CSV_INT8 && this->type_ <= DataType::CSV_DOUBLE) {
-            dVal = this->numeric_value_as_long_double();
-            return true;
-        }
-
-        // CSV_NULL or CSV_STRING, not numeric
-        return false;
-    }
-
-        /** Parse this field as Unix milliseconds.
-         *
-         *  Timestamp-classified values return their parsed epoch value. Integral
-         *  values are treated as already being Unix milliseconds.
-         */
-        bool try_parse_timestamp(std::uint64_t& out) const noexcept {
-        if (this->type_ == DataType::UNKNOWN)
-            this->get_value();
-
-        if (this->type_ == DataType::CSV_TIMESTAMP) {
-            out = this->value_.timestamp;
-            return true;
-        }
-
-        if (this->stores_integral() && this->value_.integer >= 0) {
-            out = static_cast<std::uint64_t>(this->value_.integer);
-            return true;
-        }
-
-        return false;
-    }
-
-        /** Parse this field as Unix milliseconds in a 64-bit unsigned integer. */
-#ifdef DOXYGEN_SHOULD_SKIP_THIS
-        template<typename T>
-        bool try_parse_timestamp(T& out) const noexcept;
-#else
-        template<typename T>
-        internals::enable_if_t<
-            std::is_integral<T>::value && std::is_unsigned<T>::value && !std::is_same<T, bool>::value
-            && (sizeof(T) >= sizeof(std::uint64_t)),
-            bool
-        >
-        try_parse_timestamp(T& out) const noexcept {
-            std::uint64_t milliseconds = 0;
-            if (!this->try_parse_timestamp(milliseconds))
-                return false;
-
-            out = static_cast<T>(milliseconds);
-            return true;
-        }
-#endif
-
-        /** Parse this field as a timestamp duration since the Unix epoch. */
-        template<typename Rep, typename Period>
-        bool try_parse_timestamp(std::chrono::duration<Rep, Period>& out) const noexcept {
-            std::uint64_t milliseconds = 0;
-            if (!this->try_parse_timestamp(milliseconds))
-                return false;
-
-            out = std::chrono::duration_cast<std::chrono::duration<Rep, Period>>(
-                std::chrono::milliseconds(milliseconds));
-            return true;
-        }
-
-        /** Parse this field as a std::chrono::system_clock time point. */
-        template<typename Duration>
-        bool try_parse_timestamp(std::chrono::time_point<std::chrono::system_clock, Duration>& out) const noexcept {
-            std::uint64_t milliseconds = 0;
-            if (!this->try_parse_timestamp(milliseconds))
-                return false;
-
-            out = std::chrono::time_point<std::chrono::system_clock, Duration>(
-                std::chrono::duration_cast<Duration>(std::chrono::milliseconds(milliseconds)));
-            return true;
-        }
-
-        /** Compares the contents of this field to a numeric value. If this
-         *  field does not contain a numeric value, then all comparisons return
-         *  false.
-         *
-         *  @note    Floating point values are considered equal if they are within
-         *           `0.000001` of each other.
-         *
-         *  @warning Multiple numeric comparisons involving the same field can
-         *           be done more efficiently by calling the CSVField::get<>() method.
-         *
-         *  @sa      csv::CSVField::operator==(const char * other)
-         *  @sa      csv::CSVField::operator==(csv::string_view other)
-         */
-        template<typename T>
-        inline bool operator==(T other) const noexcept
-        {
-            static_assert(std::is_arithmetic<T>::value,
-                "T should be a numeric value.");
-
-            this->get_value();
-            if (this->type_ < DataType::CSV_INT8 || this->type_ > DataType::CSV_DOUBLE || this->type_ == DataType::CSV_BIGINT) {
-                return false;
-            }
-
-            return internals::is_equal(this->numeric_value_as_long_double(), static_cast<long double>(other), 0.000001L);
-        }
-
-        /** Return a string view over the field's contents */
-        CONSTEXPR csv::string_view get_sv() const noexcept { return this->sv; }
-
-        /** Returns true if field is an empty string or string of whitespace characters */
-        inline bool is_null() const noexcept { return type() == DataType::CSV_NULL; }
-
-        /** Returns true if field is a non-numeric, non-empty string */
-        inline bool is_str() const noexcept { return type() == DataType::CSV_STRING; }
-
-        /** Returns true if field is an integer or float */
-        inline bool is_num() const noexcept {
-            return type() >= DataType::CSV_INT8 && type() <= DataType::CSV_DOUBLE;
-        }
-
-        /** Returns true if field is an integer */
-        inline bool is_int() const noexcept {
-            return (type() >= DataType::CSV_INT8) && (type() <= DataType::CSV_INT64);
-        }
-
-        /** Returns true if field is a floating point value */
-        inline bool is_float() const noexcept { return type() == DataType::CSV_DOUBLE; }
-
-        /** Returns true if field is a boolean value */
-        inline bool is_bool() const noexcept { return type() == DataType::CSV_BOOL; }
-
-        /** Returns true if field is a timestamp value */
-        inline bool is_timestamp() const noexcept { return type() == DataType::CSV_TIMESTAMP; }
-
-        /** Return the type of the underlying CSV data */
-        inline DataType type() const noexcept {
-            this->get_value();
-            return type_;
-        }
-
-    private:
-        // GCC emits a psABI note for by-value APIs involving unions with long double.
-        // This is a workaround to keep the logs clean without sacrificing the benefits of a union on other compilers.
-        // Give only GCC users the struct tax so normal builds and strict CI logs stay quiet.
-#if defined(__GNUC__) && !defined(__clang__)
-        struct FieldValue {
-            constexpr FieldValue() noexcept
-                : integer(0), floating(0), timestamp(0), boolean(false) {}
-
-            std::int64_t integer;
-            long double floating;
-            std::uint64_t timestamp;
-            bool boolean;
-        };
-#else
-        union FieldValue {
-            constexpr FieldValue() noexcept : floating(0) {}
-
-            std::int64_t integer;
-            long double floating;
-            std::uint64_t timestamp;
-            bool boolean;
-        };
-#endif
-
-        struct FieldValueOutput {
-            FieldValue& value;
-
-            template<classify_scalar::ScalarKind Kind>
-            typename std::enable_if<
-                Kind == classify_scalar::scalar_int8
-                || Kind == classify_scalar::scalar_int16
-                || Kind == classify_scalar::scalar_int32
-                || Kind == classify_scalar::scalar_int64,
-                void>::type set(std::int64_t parsed) const noexcept {
-                value.integer = parsed;
-            }
-
-            template<classify_scalar::ScalarKind Kind>
-            typename std::enable_if<Kind == classify_scalar::scalar_float, void>::type set(long double parsed) const noexcept {
-                value.floating = parsed;
-            }
-
-            template<classify_scalar::ScalarKind Kind>
-            typename std::enable_if<Kind == classify_scalar::scalar_bool, void>::type set(bool parsed) const noexcept {
-                value.boolean = parsed;
-            }
-
-            template<classify_scalar::ScalarKind Kind>
-            typename std::enable_if<Kind == classify_scalar::scalar_timestamp, void>::type set(std::uint64_t parsed) const noexcept {
-                value.timestamp = parsed;
-            }
-        };
-
-        mutable FieldValue value_; /**< Cached typed values; logically const reads may populate them. */
-        csv::string_view sv = ""; /**< A pointer to this field's text */
-        mutable DataType type_ = DataType::UNKNOWN; /**< Cached data type value */
-
-        bool stores_integral() const noexcept {
-            return type_ >= DataType::CSV_INT8 && type_ <= DataType::CSV_INT64;
-        }
-
-        long double numeric_value_as_long_double() const noexcept {
-            return stores_integral()
-                ? static_cast<long double>(value_.integer)
-                : value_.floating;
-        }
-
-        void cache_parsed_value(DataType parsed_type, long double parsed_value) noexcept {
-            type_ = parsed_type;
-
-            if (parsed_type >= DataType::CSV_INT8 && parsed_type <= DataType::CSV_INT64) {
-                value_.integer = static_cast<std::int64_t>(parsed_value);
-            }
-            else if (parsed_type == DataType::CSV_DOUBLE || parsed_type == DataType::CSV_BIGINT) {
-                value_.floating = parsed_value;
-            }
-        }
-
-        /** Shared validation + conversion kernel used by get(), try_get(), and as().
-         *  Assigns to @p out and returns CSVConversionError::None on success.
-         */
-        CSVConversionError check_convert(std::string& out) const noexcept {
-            out.assign(this->sv.data(), this->sv.size());
-            return CSVConversionError::None;
-        }
-
-        CSVConversionError check_convert(csv::string_view& out) const noexcept {
-            out = this->sv;
-            return CSVConversionError::None;
-        }
-
-        CSVConversionError check_convert(long double& out) const noexcept {
-            if (!is_num()) return CSVConversionError::NotANumber;
-            out = this->numeric_value_as_long_double();
-            return CSVConversionError::None;
-        }
-
-        CSVConversionError check_convert(bool& out) const noexcept {
-            if (this->type() != DataType::CSV_BOOL)
-                return CSVConversionError::NotANumber;
-
-            out = this->value_.boolean;
-            return CSVConversionError::None;
-        }
-
-        template<typename Rep, typename Period>
-        CSVConversionError check_convert(std::chrono::duration<Rep, Period>& out) const noexcept {
-            if (this->type() != DataType::CSV_TIMESTAMP)
-                return CSVConversionError::NotANumber;
-
-            out = std::chrono::duration_cast<std::chrono::duration<Rep, Period>>(
-                std::chrono::milliseconds(this->value_.timestamp));
-            return CSVConversionError::None;
-        }
-
-        template<typename Duration>
-        CSVConversionError check_convert(std::chrono::time_point<std::chrono::system_clock, Duration>& out) const noexcept {
-            if (this->type() != DataType::CSV_TIMESTAMP)
-                return CSVConversionError::NotANumber;
-
-            out = std::chrono::time_point<std::chrono::system_clock, Duration>(
-                std::chrono::duration_cast<Duration>(std::chrono::milliseconds(this->value_.timestamp)));
-            return CSVConversionError::None;
-        }
-
-        template<typename T>
-        CSVConversionError check_convert(T& out) const noexcept {
-            IF_CONSTEXPR(std::is_arithmetic<T>::value) {
-                if (!this->is_num())
-                    return CSVConversionError::NotANumber;
-                if (this->type_ == DataType::CSV_BIGINT)
-                    return CSVConversionError::Overflow;
-            }
-
-            IF_CONSTEXPR(std::is_integral<T>::value) {
-                if (this->is_float())
-                    return CSVConversionError::FloatToInt;
-
-                IF_CONSTEXPR(std::is_unsigned<T>::value) {
-                    if (this->numeric_value_as_long_double() < 0)
-                        return CSVConversionError::NegativeToUnsigned;
-                }
-            }
-
-            IF_CONSTEXPR(!std::is_floating_point<T>::value) {
-                const long double value = this->numeric_value_as_long_double();
-                if (value < static_cast<long double>(std::numeric_limits<T>::min())
-                    || value > static_cast<long double>(std::numeric_limits<T>::max())) {
-                    return CSVConversionError::Overflow;
-                }
-            }
-
-            out = this->stores_integral()
-                ? static_cast<T>(this->value_.integer)
-                : static_cast<T>(this->value_.floating);
-            return CSVConversionError::None;
-        }
-
-        /** Check to see if value has been cached previously before evaluating. */
-        inline void get_value() const noexcept {
-            if ((int)type_ < 0) {
-                if (this->sv.empty()) {
-                    type_ = DataType::CSV_NULL;
-                    return;
-                }
-
-                const char* first = this->sv.data();
-                const char* last = first + this->sv.size();
-                typedef classify_scalar::policy_pack<
-                    classify_scalar::builtin_numeric_policy<'.', false>,
-                    classify_scalar::builtin_timestamp_policy,
-                    classify_scalar::builtin_bool_policy
-                > csv_field_policy_pack;
-
-                type_ = classify_scalar::classify_scalar<
-                    DataType,
-                    true>(first, last, FieldValueOutput{ this->value_ }, csv_field_policy_pack());
-            }
-        }
-    };
-
-    /** Data structure for representing CSV rows */
-    class CSVRow {
-    public:
-        template<typename RowSink, typename ParsePolicy, typename FieldPolicy, typename RowPolicy>
-        friend class internals::CSVParserCore;
-        friend struct internals::CSVRowRowPolicy;
-        friend struct internals::data_frame::RowViewAccessor;
-        friend internals::parser::CSVParserDriverBase;
-        friend struct internals::speculative::CSVRowFragment;
-
-        CSVRow() = default;
-        
-        /** Construct a CSVRow view over parsed row storage. */
-        CSVRow(internals::RawCSVDataPtr _data) : data(_data) {}
-        CSVRow(internals::RawCSVDataPtr _data, size_t _data_start, size_t _field_bounds)
-            : data(_data), data_start(_data_start), fields_start(_field_bounds) {}
-        CSVRow(internals::RawCSVDataPtr _data, size_t _data_start, size_t _field_bounds, size_t _row_length)
-            : data(_data), data_start(_data_start), fields_start(_field_bounds), row_length(_row_length) {}
-
-        /** Indicates whether row is empty or not */
-        CONSTEXPR bool empty() const noexcept { return this->size() == 0; }
-
-        /** Return the number of fields in this row */
-        CONSTEXPR size_t size() const noexcept { return row_length; }
-
-        /** Return the absolute byte offset where this row starts in the source. */
-        size_t byte_offset() const noexcept {
-            return this->data ? this->data->source_start + this->data_start : 0;
-        }
-
-        /** @name Value Retrieval */
-        ///@{
-        /** Checked field retrieval. Inspect error before using the returned field.
-         *  The field's view remains valid only while this row's storage is alive.
-         */
-        CSVField try_field(size_t index, CSVError& error) const;
-        CSVField try_field(csv::string_view name, CSVError& error) const;
-
-#if CSV_EXCEPTIONS_ENABLED
-        /** Return the field at @p n. Throws std::runtime_error if the index is out of bounds. */
-        CSVField operator[](size_t n) const;
-        /** Return the field named @p col_name. Throws std::runtime_error if the name is absent. */
-        CSVField operator[](csv::string_view col_name) const {
-        auto & col_names = this->data->col_names;
-        auto col_pos = col_names->index_of(col_name);
-        if (col_pos > -1) {
-            return this->operator[](col_pos);
-        }
-
-        internals::throw_column_not_found(col_name);
-    }
-#endif
-#if !CSV_EXCEPTIONS_ENABLED
-        /** Serialize all named fields. */
-        inline std::string to_json() const {
-            const auto* converter = this->get_json_converter();
-            return converter ? converter->row_to_json(this->size(),
-                [this](size_t i) { return this->get_field(i); }) : "{}";
-        }
-        /** Serialize all named fields as an array. */
-        inline std::string to_json_array() const {
-            const auto* converter = this->get_json_converter();
-            return converter ? converter->row_to_json_array(this->size(),
-                [this](size_t i) { return this->get_field(i); }) : "[]";
-        }
-#endif
-        /** Serialize a subset, reporting unknown column names. */
-        inline std::string try_to_json(const std::vector<std::string>& subset, CSVError& error) const {
-            error.clear();
-            const auto* converter = this->get_json_converter();
-            return converter ? converter->try_row_to_json(this->size(),
-                [this](size_t i) { return this->get_field(i); }, subset, error) : "{}";
-        }
-        inline std::string try_to_json_array(const std::vector<std::string>& subset, CSVError& error) const {
-            error.clear();
-            const auto* converter = this->get_json_converter();
-            return converter ? converter->try_row_to_json_array(this->size(),
-                [this](size_t i) { return this->get_field(i); }, subset, error) : "[]";
-        }
-#if CSV_EXCEPTIONS_ENABLED
-        inline std::string to_json(const std::vector<std::string>& subset = {}) const {
-            CSVError error;
-            auto out = try_to_json(subset, error);
-            internals::throw_error(error);
-            return out;
-        }
-        inline std::string to_json_array(const std::vector<std::string>& subset = {}) const {
-            CSVError error;
-            auto out = try_to_json_array(subset, error);
-            internals::throw_error(error);
-            return out;
-        }
-#endif
-
-        /** Retrieve this row's associated column names */
-        const std::vector<std::string>& get_col_names() const {
-            return this->data->col_names->get_col_names();
-        }
-
-        /** Internal accessor for preserving resolved column-name lookup policy across helper types. */
-        internals::ConstColNamesPtr col_names_ptr() const noexcept {
-            return this->data->col_names;
-        }
-
-        /** Convert this CSVRow into an unordered map.
-         *  The keys are the column names and the values are the corresponding field values.
-         */
-#if CSV_EXCEPTIONS_ENABLED
-        std::unordered_map<std::string, std::string> to_unordered_map() const {
-        CSVError error;
-        auto out = try_to_unordered_map(error);
-        if (error) throw std::out_of_range(std::string(error.context));
-        return out;
-    }
-#endif
-
-        /** Convert a selected subset of columns into an unordered map. */
-#if CSV_EXCEPTIONS_ENABLED
-        std::unordered_map<std::string, std::string> to_unordered_map(
-            const std::vector<std::string>& subset
-        ) const {
-        CSVError error;
-        auto out = try_to_unordered_map(error, subset);
-        internals::throw_error(error);
-        return out;
-    }
-#endif
-
-        #ifdef CSV_HAS_CXX20
-        /** Convert this CSVRow into a std::ranges::input_range of string_views.
-         *
-         *  @note Requires C++20 or later.
-         */
-        auto to_sv_range() const {
-            return std::views::iota(size_t{0}, this->size())
-                | std::views::transform([this](size_t i) { return this->get_field(i); });
-        }
-        #endif
-
-        /** Convert this row into a `std::vector<std::string>`.
-         *
-         * This conversion is primarily intended for write-side workflows, such as
-         * reordering or selecting columns before forwarding the row to `CSVWriter`.
-         *
-         * @note This is less efficient than indexed access via `operator[]` because
-         *       it materializes all fields as owning strings.
-         */
-        operator std::vector<std::string>() const {
-        std::vector<std::string> ret;
-        for (size_t i = 0; i < size(); i++)
-            ret.push_back(std::string(this->get_field(i)));
-
-        return ret;
-    }
-
-        /** Return a string_view of the raw bytes of this row as they appear in
-         *  the underlying parse buffer, up to (but not including) the trailing
-         *  record terminator.
-         *
-         *  @warning The view is only valid for as long as the CSVRow (and its
-         *           associated data chunk) remains alive.
-         */
-        csv::string_view raw_str() const noexcept {
-        if (!data) return csv::string_view();
-        const csv::string_view full = data->data;
-        if (data_start >= full.size()) return csv::string_view();
-
-        if (data_end != (std::numeric_limits<size_t>::max)()
-            && data_end >= data_start
-            && data_end <= full.size()) {
-            return full.substr(data_start, data_end - data_start);
-        }
-
-        const size_t end = full.find('\n', data_start);
-        const size_t len = (end == csv::string_view::npos)
-            ? (full.size() - data_start)
-            : (end - data_start);
-        return full.substr(data_start, len);
-    }
-        ///@}
-
-        /** Iterator producing short-lived CSVField values with independent lazy
-         *  conversion caches. Use `const auto& field` or `auto field` in field loops.
-         *  Returned fields borrow their text; retain a row or iterator for that chunk.
-         *  Iterators retain their original row span even if the source row is reused.
-         *
-         *  The legacy category is input_iterator_tag because C++11 forward iterators
-         *  require references. C++20 iterator_concept supports random access, including
-         *  standard reverse adaptors. Navigation never materializes a field wrapper.
-         */
-        class iterator {
-        public:
-            /** Temporary arrow proxy owning a field value, without a heap allocation.
-             *  Its field borrows the same chunk storage as a dereferenced field.
-             */
-            class pointer {
-            public:
-                explicit pointer(const CSVField& field) noexcept : field_(field) {}
-                CSVField* operator->() noexcept {
-        return &this->field_;
-    }
-                const CSVField* operator->() const noexcept {
-        return &this->field_;
-    }
-
-            private:
-                CSVField field_;
-            };
-
-#ifndef DOXYGEN_SHOULD_SKIP_THIS
-            using value_type = CSVField;
-            using difference_type = std::ptrdiff_t;
-            using reference = CSVField;
-            using iterator_category = std::input_iterator_tag;
-#ifdef CSV_HAS_CXX20
-            using iterator_concept = std::random_access_iterator_tag;
-#endif
-#endif
-            iterator() = default;
-            iterator(const CSVRow* row, difference_type index) noexcept;
-
-            reference operator*() const {
-        // Reuse row decoding, trimming and eager-scalar handling with an immutable
-        // span snapshot. Never consult the source CSVRow: readers reuse that object.
-        const CSVRow snapshot(this->data_, this->data_start_, this->fields_start_, this->row_length_);
-        return snapshot.make_field(static_cast<size_t>(this->index_), this->data_);
-    }
-            pointer operator->() const {
-        return pointer(**this);
-    }
-            reference operator[](difference_type n) const {
-        return *(*this + n);
-    }
-
-            iterator operator++(int) noexcept {
-        iterator previous = *this;
-        ++(*this);
-        return previous;
-    }
-            iterator& operator++() noexcept {
-        return *this += 1;
-    }
-            iterator operator--(int) noexcept {
-        iterator previous = *this;
-        --(*this);
-        return previous;
-    }
-            iterator& operator--() noexcept {
-        return *this -= 1;
-    }
-            iterator operator+(difference_type n) const noexcept {
-        iterator result = *this;
-        result += n;
-        return result;
-    }
-            iterator operator-(difference_type n) const noexcept {
-        iterator result = *this;
-        result -= n;
-        return result;
-    }
-            iterator& operator+=(difference_type n) noexcept {
-        this->index_ += n;
-        return *this;
-    }
-            iterator& operator-=(difference_type n) noexcept {
-        this->index_ -= n;
-        return *this;
-    }
-            difference_type operator-(const iterator& other) const noexcept {
-        return this->index_ - other.index_;
-    }
-            inline friend iterator operator+(difference_type n, const iterator& it) noexcept {
-        return it + n;
-    }
-
-            bool operator==(const iterator& other) const noexcept {
-        return this->data_ == other.data_ && this->data_start_ == other.data_start_
-            && this->fields_start_ == other.fields_start_ && this->row_length_ == other.row_length_
-            && this->index_ == other.index_;
-    }
-            bool operator!=(const iterator& other) const noexcept {
-        return !(*this == other);
-    }
-            bool operator<(const iterator& other) const noexcept {
-        return this->index_ < other.index_;
-    }
-            bool operator>(const iterator& other) const noexcept {
-        return other < *this;
-    }
-            bool operator<=(const iterator& other) const noexcept {
-        return !(other < *this);
-    }
-            bool operator>=(const iterator& other) const noexcept {
-        return !(*this < other);
-    }
-
-        private:
-            internals::RawCSVDataPtr data_;
-            size_t data_start_ = 0;
-            size_t fields_start_ = 0;
-            size_t row_length_ = 0;
-            difference_type index_ = 0;
-        };
-
-        /** Reverse field-value iterator available since C++11. Uses the same
-         *  temporary-field semantics as iterator, without a persistent field cache.
-         *  Use this type in C++11-17: legacy std::reverse_iterator requires references.
-         */
-        class reverse_iterator {
-        public:
-#ifndef DOXYGEN_SHOULD_SKIP_THIS
-            using value_type = iterator::value_type;
-            using difference_type = iterator::difference_type;
-            using pointer = iterator::pointer;
-            using reference = iterator::reference;
-            using iterator_category = std::input_iterator_tag;
-#ifdef CSV_HAS_CXX20
-            using iterator_concept = std::random_access_iterator_tag;
-#endif
-#endif
-            reverse_iterator() = default;
-            explicit reverse_iterator(iterator base) noexcept : base_(std::move(base)) {}
-
-            reference operator*() const {
-        return this->base_[-1];
-    }
-            pointer operator->() const {
-        return pointer(**this);
-    }
-            reference operator[](difference_type n) const {
-        return *(*this + n);
-    }
-
-            reverse_iterator operator++(int) noexcept {
-        reverse_iterator previous = *this;
-        ++(*this);
-        return previous;
-    }
-            reverse_iterator& operator++() noexcept {
-        return *this += 1;
-    }
-            reverse_iterator operator--(int) noexcept {
-        reverse_iterator previous = *this;
-        --(*this);
-        return previous;
-    }
-            reverse_iterator& operator--() noexcept {
-        return *this -= 1;
-    }
-            reverse_iterator operator+(difference_type n) const noexcept {
-        return reverse_iterator(this->base_ - n);
-    }
-            reverse_iterator operator-(difference_type n) const noexcept {
-        return reverse_iterator(this->base_ + n);
-    }
-            reverse_iterator& operator+=(difference_type n) noexcept {
-        this->base_ -= n;
-        return *this;
-    }
-            reverse_iterator& operator-=(difference_type n) noexcept {
-        this->base_ += n;
-        return *this;
-    }
-            difference_type operator-(const reverse_iterator& other) const noexcept {
-        return other.base_ - this->base_;
-    }
-            inline friend reverse_iterator operator+(difference_type n, const reverse_iterator& it) noexcept {
-        return it + n;
-    }
-
-            bool operator==(const reverse_iterator& other) const noexcept {
-        return this->base_ == other.base_;
-    }
-            bool operator!=(const reverse_iterator& other) const noexcept {
-        return !(*this == other);
-    }
-            bool operator<(const reverse_iterator& other) const noexcept {
-        return other.base_ < this->base_;
-    }
-            bool operator>(const reverse_iterator& other) const noexcept {
-        return other < *this;
-    }
-            bool operator<=(const reverse_iterator& other) const noexcept {
-        return !(other < *this);
-    }
-            bool operator>=(const reverse_iterator& other) const noexcept {
-        return !(*this < other);
-    }
-
-            /** The forward iterator one past the field this iterator produces. */
-            iterator base() const noexcept {
-        return this->base_;
-    }
-
-        private:
-            iterator base_;
-        };
-
-        /** Materialize named values; unknown names or absent header positions report an error. */
-        std::unordered_map<std::string, std::string> try_to_unordered_map(CSVError& error) const {
-        return to_unordered_map_impl(nullptr, error);
-    }
-        std::unordered_map<std::string, std::string> try_to_unordered_map(
-            CSVError& error, const std::vector<std::string>& subset) const {
-        return to_unordered_map_impl(&subset, error);
-    }
-
-        /** @name Iterators
-         *  @brief Iteration produces field values with independent conversion caches.
-         */
-         ///@{
-        iterator begin() const noexcept {
-        return iterator(this, 0);
-    }
-        iterator end() const noexcept {
-        return iterator(this, static_cast<iterator::difference_type>(this->size()));
-    }
-        reverse_iterator rbegin() const noexcept {
-        return reverse_iterator(this->end());
-    }
-        reverse_iterator rend() const noexcept {
-        return reverse_iterator(this->begin());
-    }
-        ///@}
-
-    private:
-        std::unordered_map<std::string, std::string> to_unordered_map_impl(
-            const std::vector<std::string>* subset, CSVError& error) const;
-
-        /** Shared implementation for field access (handles quoting and caching). */
-        inline csv::string_view get_field_impl(size_t index, const internals::RawCSVDataPtr& _data) const {
-#if CSV_EXCEPTIONS_ENABLED
-            if (index >= this->size())
-                throw std::runtime_error(internals::CSV_ERROR_INDEX_OUT_OF_BOUNDS);
-#else
-            CSV_DEBUG_ASSERT(index < this->size());
-#endif
-
-            const size_t field_index = this->fields_start + index;
-            const auto field = _data->fields[field_index];
-            csv::string_view field_str;
-            if (field.has_realized_storage()) {
-                field_str = _data->quote_arena.view(field.start, field.length);
-            }
-            else {
-                field_str = csv::string_view(_data->data).substr(this->data_start + field.start, field.length);
-            }
-
-            if (_data->has_ws_trimming) {
-                field_str = internals::get_trimmed(field_str, _data->ws_flags);
-            }
-
-            return field_str;
-        }
-
-        CSVField make_field(size_t index, const internals::RawCSVDataPtr& _data) const {
-        const csv::string_view field = this->get_field_impl(index, _data);
-        const size_t field_index = this->fields_start + index;
-        if (_data->has_field_scalars() && field_index < _data->field_scalars.size()) {
-            return CSVField(field, _data->field_scalars[field_index]);
-        }
-
-        return CSVField(field);
-    }
-
-        /** Retrieve a string view corresponding to the specified index */
-        csv::string_view get_field(size_t index) const {
-        return this->get_field_impl(index, this->data);
-    }
-
-        /** Iterator-safe field access using explicit data pointer 
-         *  (prevents accessing freed data when CSVRow is reassigned)
-         */
-        csv::string_view get_field_safe(size_t index, internals::RawCSVDataPtr _data) const {
-        return this->get_field_impl(index, _data);
-    }
-
-        const internals::JsonConverter* get_json_converter() const {
-            if (this->data.get() == nullptr) {
-                return nullptr;
-            }
-
-            return &this->data->json_converter.get_or_create([this]() {
-                const std::vector<std::string> columns = this->data->col_names
-                    ? this->data->col_names->get_col_names()
-                    : std::vector<std::string>();
-                return std::make_shared<internals::JsonConverter>(columns);
-            });
-        }
-
-        internals::RawCSVDataPtr data;
-
-        /** Byte offset where this row begins within the shared row storage. */
-        size_t data_start = 0;
-
-        /** Field-list offset where this row begins. */
-        size_t fields_start = 0;
-
-        /** How many columns this row spans */
-        size_t row_length = 0;
-
-        /** Byte offset one past the last byte belonging to this row. */
-        size_t data_end = (std::numeric_limits<size_t>::max)();
-    };
-
-#ifdef _MSC_VER
-#pragma region CSVField::get Specializations
-#endif
-#if CSV_EXCEPTIONS_ENABLED
-    /** Retrieve this field's original string */
-    template<>
-    inline std::string CSVField::get<std::string>() const {
-        return std::string(this->sv);
-    }
-
-    /** Retrieve a view over this field's string
-     *
-     *  @warning The source text must outlive the returned view. A retained row
-     *           or field iterator keeps its parsing buffer alive.
-     */
-    template<>
-    CONSTEXPR_14 csv::string_view CSVField::get<csv::string_view>() const {
-        return this->sv;
-    }
-
-    /** Retrieve this field's value as a long double */
-    template<>
-    inline long double CSVField::get<long double>() const {
-        if (!is_num())
-            throw std::runtime_error(internals::ERROR_NAN);
-
-        return this->numeric_value_as_long_double();
-    }
-
-#endif
-
-    // Preserve the existing constexpr view-retrieval API.
-    template<>
-    CONSTEXPR_14 bool CSVField::try_get<csv::string_view>(csv::string_view& out) const noexcept {
-        out = this->sv;
-        return true;
-    }
-#ifdef _MSC_VER
-#pragma endregion CSVField::get Specializations
-#endif
-
-    /** Compares the contents of this field to a string */
-    template<>
-    CONSTEXPR bool CSVField::operator==(const char * other) const noexcept
-    {
-        return this->sv == other;
-    }
-
-    /** Compares the contents of this field to a string */
-    template<>
-    CONSTEXPR bool CSVField::operator==(csv::string_view other) const noexcept
-    {
-        return this->sv == other;
-    }
-}
-
-#if CSV_ENABLE_THREADS
- 
-#include <condition_variable>
-
-namespace csv {
-    namespace internals {
-        template<typename T>
-        size_t drain_front_batches(
-            std::deque<std::vector<T>>& batches,
-            size_t& front_index,
-            size_t& size,
-            std::vector<T>& out,
-            size_t max_items
-        ) {
-            const size_t drain_count = size < max_items ? size : max_items;
-            size_t remaining = drain_count;
-
-            out.reserve(out.size() + drain_count);
-
-            while (remaining > 0) {
-                auto& batch = batches.front();
-                const size_t available = batch.size() - front_index;
-                const size_t take = available < remaining ? available : remaining;
-                const auto first_offset = static_cast<typename std::vector<T>::difference_type>(front_index);
-                const auto take_offset = static_cast<typename std::vector<T>::difference_type>(take);
-                auto first = batch.begin() + first_offset;
-                auto last = first + take_offset;
-
-                out.insert(
-                    out.end(),
-                    std::make_move_iterator(first),
-                    std::make_move_iterator(last)
-                );
-
-                front_index += take;
-                size -= take;
-                remaining -= take;
-
-                while (!batches.empty() && front_index >= batches.front().size()) {
-                    batches.pop_front();
-                    front_index = 0;
-                }
-            }
-
-            return drain_count;
-        }
-    
-        /** A std::deque wrapper which allows multiple read and write threads to concurrently
-         *  access it along with providing read threads the ability to wait for the deque
-         *  to become populated.
-         *
-         *  Concurrency strategy: writer-side mutations (push_back/pop_front) are locked;
-         *  hot-path flags (empty/is_waitable) are atomic; inspect() is the synchronized
-         *  observation path for tests and diagnostics. Keep inspect() as a local
-         *  ThreadSafeDeque affordance instead of promoting a generic queue-view type
-         *  into the parser queue concept.
-         */
-        template<typename T>
-        class ThreadSafeDeque {
-        public:
-            ThreadSafeDeque(size_t notify_size = 100) : _notify_size(notify_size) {}
-
-            ThreadSafeDeque(const ThreadSafeDeque& other) {
-                std::lock_guard<std::mutex> lock{ other._lock };
-                this->batches_ = other.batches_;
-                this->front_index_ = other.front_index_;
-                this->size_ = other.size_;
-                this->_notify_size = other._notify_size;
-                this->_is_empty.store(other._is_empty.load(std::memory_order_acquire), std::memory_order_release);
-                this->_is_waitable.store(other._is_waitable.load(std::memory_order_acquire), std::memory_order_release);
-            }
-
-            ThreadSafeDeque(const std::deque<T>& source) : ThreadSafeDeque() {
-                std::vector<T> rows;
-                rows.reserve(source.size());
-                for (const auto& row : source) {
-                    rows.push_back(row);
-                }
-                if (!rows.empty()) {
-                    this->batches_.push_back(std::move(rows));
-                    this->size_ = source.size();
-                }
-                this->_is_empty.store(source.empty(), std::memory_order_release);
-            }
-
-            bool empty() const noexcept {
-                return this->_is_empty.load(std::memory_order_acquire);
-            }
-
-            void push_back(T&& item) {
-                std::lock_guard<std::mutex> lock{ this->_lock };
-                std::vector<T> batch;
-                batch.push_back(std::move(item));
-                this->batches_.push_back(std::move(batch));
-                this->size_++;
-                this->_is_empty.store(false, std::memory_order_release);
-
-                if (this->size_ >= _notify_size) {
-                    this->_cond.notify_all();
-                }
-            }
-
-            void append_rows(std::vector<T>&& rows) {
-                if (rows.empty()) {
-                    return;
-                }
-
-                std::lock_guard<std::mutex> lock{ this->_lock };
-                this->size_ += rows.size();
-                this->batches_.push_back(std::move(rows));
-                this->_is_empty.store(false, std::memory_order_release);
-
-                if (this->size_ >= _notify_size) {
-                    this->_cond.notify_all();
-                }
-            }
-
-            T pop_front() noexcept {
-                std::lock_guard<std::mutex> lock{ this->_lock };
-                T item = std::move(this->batches_.front()[this->front_index_]);
-                this->front_index_++;
-                this->size_--;
-                this->discard_exhausted_front_batch();
-
-                if (this->size_ == 0) {
-                    this->_is_empty.store(true, std::memory_order_release);
-                }
-
-                return item;
-            }
-
-            /** Copy the front item without removing it.
-             *
-             *  Returns false when the queue is empty. The copy and emptiness
-             *  check share one critical section so the consumer observes a
-             *  coherent front item while the producer appends rows.
-             */
-            bool try_copy_front(T& item) const {
-                std::lock_guard<std::mutex> lock{ this->_lock };
-                if (this->size_ == 0) {
-                    return false;
-                }
-
-                item = this->batches_.front()[this->front_index_];
-                return true;
-            }
-
-            /** Move up to @p max_items rows into a caller-owned batch buffer under one lock.
-             *
-             *  This is the preferred consumer path for chunked reads: it preserves queue
-             *  semantics while amortizing mutex traffic across many rows. Complete queued
-             *  batches are moved as contiguous spans; per-row moves only remain when the
-             *  requested limit splits a batch.
-             */
-            size_t drain_front(std::vector<T>& out, size_t max_items) {
-                std::lock_guard<std::mutex> lock{ this->_lock };
-                const size_t drain_count = drain_front_batches(
-                    this->batches_,
-                    this->front_index_,
-                    this->size_,
-                    out,
-                    max_items
-                );
-
-                if (this->size_ == 0) {
-                    this->_is_empty.store(true, std::memory_order_release);
-                }
-
-                return drain_count;
-            }
-
-            /** Invoke @p callback with a synchronized copy of queued rows.
-             *
-             *  Intended for tests and diagnostics that need stable indexed
-             *  observation without exposing unsynchronized random access. The
-             *  plain vector snapshot is deliberate: callers do not need to know
-             *  whether the underlying queue is batch-backed, and RowDequeLike
-             *  should not grow a custom inspection-view abstraction.
-             */
-            template<typename Callback>
-            void inspect(Callback&& callback) const {
-                std::vector<T> snapshot;
-                {
-                    std::lock_guard<std::mutex> lock{ this->_lock };
-                    snapshot.reserve(this->size_);
-
-                    bool first_batch = true;
-                    for (const auto& batch : this->batches_) {
-                        const size_t start = first_batch ? this->front_index_ : 0;
-                        first_batch = false;
-
-                        for (size_t i = start; i < batch.size(); ++i) {
-                            snapshot.push_back(batch[i]);
-                        }
-                    }
-                }
-
-                std::forward<Callback>(callback)(snapshot);
-            }
-
-            /** Returns true if a thread is actively pushing items to this deque */
-            bool is_waitable() const noexcept {
-                return this->_is_waitable.load(std::memory_order_acquire);
-            }
-
-            void wait() {
-                if (!is_waitable()) {
-                    return;
-                }
-
-                std::unique_lock<std::mutex> lock{ this->_lock };
-                this->_cond.wait(lock, [this] { return this->size_ >= _notify_size || !this->is_waitable(); });
-                lock.unlock();
-            }
-
-            size_t size() const noexcept {
-                std::lock_guard<std::mutex> lock{ this->_lock };
-                return this->size_;
-            }
-
-            /** Tell listeners that this deque is actively being pushed to */
-            void notify_all() {
-                std::lock_guard<std::mutex> lock{ this->_lock };
-                this->_is_waitable.store(true, std::memory_order_release);
-                this->_cond.notify_all();
-            }
-
-            void kill_all() {
-                std::lock_guard<std::mutex> lock{ this->_lock };
-                this->_is_waitable.store(false, std::memory_order_release);
-                this->_cond.notify_all();
-            }
-
-        private:
-            std::atomic<bool> _is_empty{ true };      // Lock-free empty() check
-            std::atomic<bool> _is_waitable{ false };  // Lock-free is_waitable() check
-            size_t _notify_size;
-            mutable std::mutex _lock;
-            std::condition_variable _cond;
-            std::deque<std::vector<T>> batches_;
-            size_t front_index_ = 0;
-            size_t size_ = 0;
-
-            void discard_exhausted_front_batch() noexcept {
-                while (!this->batches_.empty() && this->front_index_ >= this->batches_.front().size()) {
-                    this->batches_.pop_front();
-                    this->front_index_ = 0;
-                }
-            }
-        };
-    }
-}
-
-#else
- 
-namespace csv {
-    namespace internals {
-        /** Minimal row queue used when parser threading is disabled.
-         *
-         *  This intentionally stores rows directly. It only needs to satisfy the
-         *  parser queue operations in RowDequeLike; it does not mirror
-         *  ThreadSafeDeque's batch storage or test-only inspection helper.
-         */
-        template<typename T>
-        class SingleThreadDeque {
-        public:
-            SingleThreadDeque(size_t notify_size = 100) {
-                (void)notify_size;
-            }
-
-            SingleThreadDeque(const SingleThreadDeque& other) {
-                this->records_ = other.records_;
-                this->_is_empty = other._is_empty;
-                this->_is_waitable = other._is_waitable;
-            }
-
-            SingleThreadDeque(const std::deque<T>& source)
-                : _is_empty(source.empty()),
-                  records_(source) {}
-
-            bool empty() const noexcept {
-                return this->_is_empty;
-            }
-
-            void push_back(T&& item) {
-                this->records_.push_back(std::move(item));
-                this->_is_empty = false;
-            }
-
-            void append_rows(std::vector<T>&& rows) {
-                if (rows.empty()) {
-                    return;
-                }
-
-                this->records_.insert(
-                    this->records_.end(),
-                    std::make_move_iterator(rows.begin()),
-                    std::make_move_iterator(rows.end())
-                );
-                this->_is_empty = false;
-            }
-
-            T pop_front() noexcept {
-                T item = std::move(this->records_.front());
-                this->records_.pop_front();
-
-                if (this->records_.empty()) {
-                    this->_is_empty = true;
-                }
-
-                return item;
-            }
-
-            /** Copy the front item without removing it. */
-            bool try_copy_front(T& item) const {
-                if (this->records_.empty()) {
-                    return false;
-                }
-
-                item = this->records_.front();
-                return true;
-            }
-
-            /** Move up to @p max_items rows into a caller-owned batch buffer. */
-            size_t drain_front(std::vector<T>& out, size_t max_items) {
-                const size_t drain_count = this->records_.size() < max_items ? this->records_.size() : max_items;
-                out.reserve(out.size() + drain_count);
-
-                for (size_t i = 0; i < drain_count; ++i) {
-                    out.push_back(std::move(this->records_.front()));
-                    this->records_.pop_front();
-                }
-
-                if (this->records_.empty()) {
-                    this->_is_empty = true;
-                }
-
-                return drain_count;
-            }
-
-            bool is_waitable() const noexcept {
-                return this->_is_waitable;
-            }
-
-            void wait() {
-                // No-op in single-thread mode.
-            }
-
-            size_t size() const noexcept {
-                return this->records_.size();
-            }
-
-            void notify_all() {
-                this->_is_waitable = true;
-            }
-
-            void kill_all() {
-                this->_is_waitable = false;
-            }
-
-        private:
-            bool _is_empty = true;
-            bool _is_waitable = false;
-            std::deque<T> records_;
-        };
-    }
-}
-
-#endif
-
-#ifdef CSV_HAS_CXX20
-#include <concepts>
-#endif
-
-namespace csv {
-    namespace internals {
-#if !CSV_ENABLE_THREADS
-    template<typename T>
-    using ThreadSafeDeque = SingleThreadDeque<T>;
-#endif
-
-#ifdef CSV_HAS_CXX20
-        // This concept is intentionally limited to parser queue semantics.
-        // Diagnostics such as ThreadSafeDeque::inspect() stay out of the
-        // contract so single-threaded and threaded queues can use different
-        // storage without inventing a generic inspection-view abstraction.
-        template<typename Q, typename T>
-        concept RowDequeLike = requires(Q q, const Q cq, T item, size_t n, std::vector<T> batch) {
-            { Q(100) };
-            { q.push_back(std::move(item)) } -> std::same_as<void>;
-            { q.append_rows(std::move(batch)) } -> std::same_as<void>;
-            { q.pop_front() } -> std::same_as<T>;
-            { cq.try_copy_front(item) } -> std::same_as<bool>;
-            { q.drain_front(batch, n) } -> std::same_as<size_t>;
-            { cq.empty() } -> std::same_as<bool>;
-            { cq.is_waitable() } -> std::same_as<bool>;
-            { q.wait() } -> std::same_as<void>;
-            { q.notify_all() } -> std::same_as<void>;
-            { q.kill_all() } -> std::same_as<void>;
-            { cq.size() } -> std::same_as<size_t>;
-        };
-
-#if CSV_ENABLE_THREADS
-            static_assert(RowDequeLike<ThreadSafeDeque<int>, int>, "ThreadSafeDeque must satisfy RowDequeLike contract");
-#else
-            static_assert(RowDequeLike<SingleThreadDeque<int>, int>, "SingleThreadDeque must satisfy RowDequeLike contract");
-            static_assert(RowDequeLike<ThreadSafeDeque<int>, int>, "Selected ThreadSafeDeque alias must satisfy RowDequeLike contract");
-#endif
-#endif
-    
-        constexpr const int UNINITIALIZED_FIELD = -1;
-
-        /** Helper constexpr function to initialize an array with all the elements set to value. */
-        template<typename OutArray, typename T = typename OutArray::type>
-        CSV_CONST CONSTEXPR_17 OutArray arrayToDefault(T&& value)
-        {
-            OutArray a {};
-            for (auto& e : a)
-                 e = value;
-            return a;
-        }
-
-        /** Create a vector v where each index i corresponds to the
-         *  ASCII number for a character and, v[i + 128] labels it according to
-         *  the CSVReader::ParseFlags enum
-         */
-        CSV_CONST CONSTEXPR_17 ParseFlagMap make_parse_flags(char delimiter) {
-            auto ret = arrayToDefault<ParseFlagMap>(ParseFlags::NOT_SPECIAL);
-            ret[delimiter + CHAR_OFFSET] = ParseFlags::DELIMITER;
-            ret['\r' + CHAR_OFFSET] = ParseFlags::CARRIAGE_RETURN;
-            ret['\n' + CHAR_OFFSET] = ParseFlags::NEWLINE;
-            return ret;
-        }
-
-        /** Create a vector v where each index i corresponds to the
-         *  ASCII number for a character and, v[i + 128] labels it according to
-         *  the CSVReader::ParseFlags enum
-         */
-        CSV_CONST CONSTEXPR_17 ParseFlagMap make_parse_flags(char delimiter, char quote_char) {
-            std::array<ParseFlags, 256> ret = make_parse_flags(delimiter);
-            ret[quote_char + CHAR_OFFSET] = ParseFlags::QUOTE;
-            return ret;
-        }
-
-        inline char infer_char_for_flag(
-            const ParseFlagMap& parse_flags,
-            ParseFlags target,
-            char fallback
-        ) noexcept {
-            for (size_t i = 0; i < parse_flags.size(); ++i) {
-                if (parse_flags[i] == target) {
-                    return static_cast<char>(static_cast<int>(i) - CHAR_OFFSET);
-                }
-            }
-
-            return fallback;
-        }
-
-        inline char infer_delimiter(const ParseFlagMap& parse_flags) noexcept {
-            return infer_char_for_flag(parse_flags, ParseFlags::DELIMITER, ',');
-        }
-
-        // fallback is returned when no QUOTE flag exists in parse_flags (e.g. no_quote mode).
-        // Pass the delimiter so SIMD stops there instead of on a byte that is NOT_SPECIAL.
-        inline char infer_quote_char(const ParseFlagMap& parse_flags, char fallback = '"') noexcept {
-            return infer_char_for_flag(parse_flags, ParseFlags::QUOTE, fallback);
-        }
-
-        /** Create a vector v where each index i corresponds to the
-         *  ASCII number for a character c and, v[i + 128] is true if
-         *  c is a whitespace character
-         */
-        CSV_CONST CONSTEXPR_17 WhitespaceMap make_ws_flags(const char* ws_chars, size_t n_chars) {
-            auto ret = arrayToDefault<WhitespaceMap>(false);
-            for (size_t j = 0; j < n_chars; j++) {
-                ret[ws_chars[j] + CHAR_OFFSET] = true;
-            }
-            return ret;
-        }
-
-        inline WhitespaceMap make_ws_flags(const std::vector<char>& flags) {
-            return make_ws_flags(flags.data(), flags.size());
-        }
-
-        /** Explicit DFA state at a parse boundary.
-         *
-         *  This is intentionally about parser control flow, not field metadata.
-         *  `pending_quote` represents the ambiguous case where a chunk ended at
-         *  a quote while already inside a quoted field; the next byte determines
-         *  whether that quote closes the field, escapes a quote, or is kept as
-         *  non-strict literal content.
-         */
-        struct ParserDFAState {
-            ParserDFAState() noexcept = default;
-            ParserDFAState(
-                bool quote_escape,
-                bool pending_quote = false,
-                bool pending_linefeed = false
-            ) noexcept
-                : quote_escape(quote_escape),
-                  pending_quote(pending_quote),
-                  pending_linefeed(pending_linefeed) {}
-
-            bool quote_escape = false;
-            bool pending_quote = false;
-            bool pending_linefeed = false;
-        };
-
-        inline bool parser_dfa_state_equal(ParserDFAState lhs, ParserDFAState rhs) noexcept {
-            return lhs.quote_escape == rhs.quote_escape
-                && lhs.pending_quote == rhs.pending_quote
-                && lhs.pending_linefeed == rhs.pending_linefeed;
-        }
-
-        struct ParserChunkOptions {
-            ParserChunkOptions() noexcept = default;
-            explicit ParserChunkOptions(
-                ParserDFAState initial_state,
-                size_t source_start = 0
-            ) noexcept
-                : initial_state(initial_state),
-                  source_start(source_start) {}
-
-            ParserDFAState initial_state;
-            size_t source_start = 0;
-        };
-
-        struct ParserChunkResult {
-            ParserChunkResult() noexcept = default;
-            ParserChunkResult(
-                ParserDFAState initial_state,
-                ParserDFAState ending_state,
-                size_t complete_prefix_length
-            ) noexcept
-                : initial_state(initial_state),
-                  ending_state(ending_state),
-                  complete_prefix_length(complete_prefix_length) {}
-
-            ParserDFAState initial_state;
-            ParserDFAState ending_state;
-            size_t complete_prefix_length = 0;
-        };
-
-        struct CSVParseWindowResult {
-            /** Source bytes fully consumed by this window, including skipped_prefix_length. */
-            size_t complete_prefix_length = 0;
-
-            /** Leading source bytes consumed without being parsed (a UTF-8 BOM). */
-            size_t skipped_prefix_length = 0;
-
-            /** Whether this window produced at least one complete row. */
-            bool completed_row() const noexcept {
-                return this->complete_prefix_length > this->skipped_prefix_length;
-            }
-        };
-    }
-
-    /** Standard type for storing collection of rows. */
-    using RowCollection = internals::ThreadSafeDeque<CSVRow>;
-
-    namespace internals {
-        /** Default parse policy hook.
-         *
-         *  The permissive policy intentionally does nothing. Calls are direct
-         *  template calls that optimize away in the default parser, leaving a
-         *  zero-cost extension point for future validation policies.
-         */
-        struct PermissiveParsePolicy {
-            void begin_chunk(const RawCSVDataPtr&) noexcept {}
-            void begin_row(const CSVRow&) noexcept {}
-            void push_field(const RawCSVField&) noexcept {}
-            void end_row(const CSVRow&) noexcept {}
-        };
-
-        /** Default field policy for the CSVRow path.
-         *
-         *  Owns RawCSVData/RawCSVFieldList setup and appends RawCSVField metadata
-         *  exactly as the historical parser core did.
-         */
-        template<bool EagerClassify = false>
-        struct CSVRowFieldPolicy {
-            void begin_chunk(
-                RawCSVDataPtr& data_ptr,
-                RawCSVFieldList*& fields,
-                const ParseFlagMap& parse_flags,
-                const WhitespaceMap& ws_flags,
-                bool has_ws_trimming,
-                const ColNamesPtr& col_names
-            ) const {
-                data_ptr = std::make_shared<RawCSVData>();
-                data_ptr->parse_flags = parse_flags;
-                data_ptr->ws_flags = ws_flags;
-                data_ptr->has_ws_trimming = has_ws_trimming;
-                data_ptr->col_names = col_names;
-                fields = &(data_ptr->fields);
-            }
-
-            const RawCSVField& push_field(
-                RawCSVData& data,
-                RawCSVFieldList& fields,
-                size_t row_start,
-                int field_start,
-                size_t field_length,
-                bool field_has_double_quote
-            ) const {
-                const size_t raw_start = field_start == UNINITIALIZED_FIELD
-                    ? 0
-                    : static_cast<size_t>(field_start);
-                size_t stored_start = raw_start;
-                size_t stored_length = field_length;
-                bool is_realized = false;
-
-                if (field_has_double_quote) {
-                    stored_start = this->append_realized_quoted_field(
-                        data,
-                        row_start + raw_start,
-                        field_length,
-                        stored_length
-                    );
-                    is_realized = true;
-                }
-
-                fields.emplace_back(
-                    stored_start,
-                    stored_length,
-                    is_realized
-                );
-                this->append_scalar(
-                    data,
-                    fields[fields.size() - 1],
-                    row_start,
-                    std::integral_constant<bool, EagerClassify>()
-                );
-                return fields[fields.size() - 1];
-            }
-
-        private:
-            void append_scalar(
-                RawCSVData&,
-                const RawCSVField&,
-                size_t,
-                std::false_type
-            ) const {}
-
-            void append_scalar(
-                RawCSVData& data,
-                const RawCSVField& field,
-                size_t row_start,
-                std::true_type
-            ) const {
-                csv::string_view field_str;
-                if (field.has_realized_storage()) {
-                    field_str = data.quote_arena.view(field.start, field.length);
-                }
-                else {
-                    field_str = csv::string_view(data.data).substr(row_start + field.start, field.length);
-                }
-
-                if (data.has_ws_trimming) {
-                    field_str = internals::get_trimmed(field_str, data.ws_flags);
-                }
-
-                data.field_scalars.emplace_back(internals::classify_field_scalar(field_str));
-            }
-
-            CSVChunkIndex append_realized_quoted_field(
-                RawCSVData& data,
-                size_t field_start,
-                size_t field_length,
-                size_t& realized_length
-            ) const {
-                using internals::ParseFlags;
-
-                const csv::string_view field_str = csv::string_view(data.data).substr(field_start, field_length);
-                // Allocate the original length as an upper bound, then compact doubled
-                // quotes in one pass. Wasting a byte per escaped quote pair is cheaper
-                // than scanning quote-heavy fields twice in the parser hot path.
-                auto allocation = data.quote_arena.allocate_contiguous(field_str.size());
-                char* out = allocation.data;
-                size_t i = 0;
-                while (i < field_str.size()) {
-                    const bool doubled_quote = data.parse_flags[field_str[i] + CHAR_OFFSET] == ParseFlags::QUOTE
-                        && i + 1 < field_str.size()
-                        && data.parse_flags[field_str[i + 1] + CHAR_OFFSET] == ParseFlags::QUOTE;
-                    *(out++) = field_str[i];
-                    i += doubled_quote ? 2 : 1;
-                }
-
-                realized_length = static_cast<size_t>(out - allocation.data);
-                return allocation.offset;
-            }
-        };
-
-        /** Default row policy for the CSVRow path. */
-        struct CSVRowRowPolicy {
-            CSVRow make_initial_row(const RawCSVDataPtr& data_ptr) const {
-                return CSVRow(data_ptr);
-            }
-
-            CSVRow make_next_row(
-                const RawCSVDataPtr& data_ptr,
-                size_t data_pos,
-                size_t fields_size
-            ) const {
-                return CSVRow(data_ptr, data_pos, fields_size);
-            }
-
-            void finalize_row(
-                CSVRow& row,
-                const RawCSVFieldList& fields,
-                size_t raw_end
-            ) const {
-                row.row_length = fields.size() - row.fields_start;
-                row.data_end = raw_end;
-            }
-        };
-
-        inline void csv_push_row(RowCollection& sink, CSVRow&& row) {
-            sink.push_back(std::move(row));
-        }
-
-        inline void csv_push_row(std::vector<CSVRow>& sink, CSVRow&& row) {
-            sink.push_back(std::move(row));
-        }
-
-        inline void csv_append_rows(RowCollection& sink, std::vector<CSVRow>&& rows) {
-            sink.append_rows(std::move(rows));
-        }
-
-        inline void csv_append_rows(std::vector<CSVRow>& sink, std::vector<CSVRow>&& rows) {
-            if (rows.empty()) {
-                return;
-            }
-
-            sink.reserve(sink.size() + rows.size());
-            for (auto& row : rows) {
-                sink.push_back(std::move(row));
-            }
-        }
-
-        template<
-            typename RowSink = RowCollection,
-            typename ParsePolicy = PermissiveParsePolicy,
-            typename FieldPolicy = CSVRowFieldPolicy<false>,
-            typename RowPolicy = CSVRowRowPolicy>
-        class CSVParserCore {
-        public:
-            CSVParserCore() = default;
-
-            CSVParserCore(
-                const CSVFormat& source_format,
-                const ColNamesPtr& col_names
-            ) : col_names_(col_names) {
-                // Only initialize the fields that are stable before format resolution.
-                // parse_flags_ and simd_sentinels_ are always set by resolve_format_from_head,
-                // so there is no point computing them here with a placeholder delimiter.
-                ws_flags_ = internals::make_ws_flags(
-                    source_format.trim_chars.data(), source_format.trim_chars.size()
-                );
-                has_ws_trimming_ = !source_format.trim_chars.empty();
-            }
-
-            CSVParserCore(
-                const ParseFlagMap& parse_flags,
-                const WhitespaceMap& ws_flags
-            ) : parse_flags_(parse_flags),
-                ws_flags_(ws_flags) {
-                const char d = internals::infer_delimiter(parse_flags);
-                simd_sentinels_ = SentinelVecs(d, internals::infer_quote_char(parse_flags, d));
-                has_ws_trimming_ = std::any_of(ws_flags.begin(), ws_flags.end(), [](bool b) { return b; });
-            }
-
-            CSVParserCore(
-                const ParseFlagMap& parse_flags,
-                const WhitespaceMap& ws_flags,
-                const ColNamesPtr& col_names
-            ) : CSVParserCore(parse_flags, ws_flags) {
-                this->col_names_ = col_names;
-            }
-
-            ~CSVParserCore() {}
-
-            /** Indicate the last block of data has been parsed. */
-            void end_feed() {
-                using internals::ParseFlags;
-
-                bool empty_last_field = this->data_ptr_
-                    && this->data_ptr_->_data
-                    && !this->data_ptr_->data.empty()
-                    && (parse_flag(this->data_ptr_->data.back()) == ParseFlags::DELIMITER
-                        || parse_flag(this->data_ptr_->data.back()) == ParseFlags::QUOTE);
-
-                if (this->field_length_ > 0 || empty_last_field) {
-                    this->push_field();
-                }
-
-                if (this->current_row_.size() > 0) {
-                    this->push_row(this->data_ptr_ ? this->data_ptr_->data.size() : this->current_row_start());
-                }
-            }
-
-            CONSTEXPR_17 ParseFlags parse_flag(const char ch) const noexcept {
-                return parse_flags_.data()[ch + CHAR_OFFSET];
-            }
-
-            CONSTEXPR_17 ParseFlags compound_parse_flag(const char ch) const noexcept {
-                return quote_escape_flag(parse_flag(ch), this->quote_escape_);
-            }
-
-            void set_output(RowSink& output) noexcept {
-                this->output_ = &output;
-            }
-
-            RowSink& output() noexcept {
-                return *this->output_;
-            }
-
-            /** Seed the DFA state for the next parse call. */
-            void reset_with_initial_state(ParserDFAState state) noexcept {
-                this->initial_state_ = state;
-            }
-
-            /** Convenience overload for callers that only care about quote state. */
-            void reset_with_initial_state(bool starts_in_quoted, bool in_escape = false) noexcept {
-                this->reset_with_initial_state(ParserDFAState{ starts_in_quoted, in_escape });
-            }
-
-            /** Return the DFA state observed when the most recent parse call stopped. */
-            ParserDFAState ending_state() const noexcept {
-                return this->ending_state_;
-            }
-
-            ParserChunkResult parse_chunk(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner
-            ) {
-                return this->parse_prepared_chunk(
-                    chunk,
-                    std::move(owner),
-                    ParserChunkOptions(this->initial_state_)
-                );
-            }
-
-            ParserChunkResult parse_chunk(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                const ParserChunkOptions& options
-            ) {
-                return this->parse_prepared_chunk(chunk, std::move(owner), options);
-            }
-
-            ParserChunkResult parse_chunk(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                RowSink& output
-            ) {
-                return this->parse_chunk(
-                    chunk,
-                    std::move(owner),
-                    output,
-                    ParserChunkOptions(this->initial_state_)
-                );
-            }
-
-            ParserChunkResult parse_chunk(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                RowSink& output,
-                size_t source_start
-            ) {
-                return this->parse_chunk(
-                    chunk,
-                    std::move(owner),
-                    output,
-                    ParserChunkOptions(this->initial_state_, source_start)
-                );
-            }
-
-            ParserChunkResult parse_chunk(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                RowSink& output,
-                const ParserChunkOptions& options
-            ) {
-                this->output_ = &output;
-                return this->parse_prepared_chunk(
-                    chunk,
-                    std::move(owner),
-                    options
-                );
-            }
-
-        protected:
-            void set_col_names(const ColNamesPtr& col_names) {
-                this->col_names_ = col_names;
-            }
-
-            void set_whitespace_flags(const WhitespaceMap& ws_flags) {
-                this->ws_flags_ = ws_flags;
-                this->has_ws_trimming_ = std::any_of(ws_flags.begin(), ws_flags.end(), [](bool b) { return b; });
-            }
-
-            void set_parse_flags(const ParseFlagMap& parse_flags) {
-                this->parse_flags_ = parse_flags;
-                const char d = internals::infer_delimiter(parse_flags);
-                this->simd_sentinels_ = SentinelVecs(d, internals::infer_quote_char(parse_flags, d));
-            }
-
-            void set_parse_flags(const ParseFlagMap& parse_flags, char delimiter, char quote_char) {
-                this->parse_flags_ = parse_flags;
-                this->simd_sentinels_ = SentinelVecs(delimiter, quote_char);
-            }
-
-            /** @name Current Parser State */
-            ///@{
-            CSVRow current_row_;
-            RawCSVDataPtr data_ptr_ = nullptr;
-            ColNamesPtr col_names_ = nullptr;
-            RawCSVFieldList* fields_ = nullptr;
-            int field_start_ = UNINITIALIZED_FIELD;
-            size_t field_length_ = 0;
-
-            /** Precomputed SIMD broadcast vectors for find_next_non_special. */
-            SentinelVecs simd_sentinels_;
-
-            /** An array where the (i + 128)th slot gives the ParseFlags for ASCII character i. */
-            ParseFlagMap parse_flags_;
-            ///@}
-
-            /** Parse the current chunk of data and return the completed-row prefix length. */
-            size_t parse() {
-                using internals::ParseFlags;
-
-                const ParserDFAState start_state = this->initial_state_;
-                this->quote_escape_ = start_state.quote_escape;
-                this->pending_quote_ = start_state.pending_quote;
-                this->pending_linefeed_ = start_state.pending_linefeed;
-                this->data_pos_ = 0;
-                this->current_row_start() = 0;
-
-                auto& in = this->data_ptr_->data;
-
-                // Resolve any pending state from the previous chunk in speculative parsing
-                this->resolve_pending_linefeed_at_start(in);
-                this->resolve_pending_quote_at_start(in);
-
-                while (this->data_pos_ < in.size()) {
-                    const size_t raw_end = this->data_pos_;
-                    switch (compound_parse_flag(in[this->data_pos_])) {
-                    case ParseFlags::DELIMITER:
-                        this->push_field();
-                        this->data_pos_++;
-                        break;
-
-                    case ParseFlags::CARRIAGE_RETURN:
-                        if (this->data_pos_ + 1 == in.size()) {
-                            this->pending_linefeed_ = true;
-                            this->data_pos_++;
-                            this->finish_row(raw_end);
-                            break;
-                        }
-                        else if (parse_flag(in[this->data_pos_ + 1]) == ParseFlags::NEWLINE) {
-                            this->data_pos_++;
-                        }
-
-                        CSV_FALLTHROUGH;
-
-                    case ParseFlags::NEWLINE:
-                        this->data_pos_++;
-                        this->finish_row(raw_end);
-                        break;
-
-                    case ParseFlags::NOT_SPECIAL:
-                        this->parse_field();
-                        break;
-
-                    case ParseFlags::QUOTE_ESCAPE_QUOTE:
-                        if (data_pos_ + 1 == in.size()) {
-                            this->pending_quote_ = true;
-                            return this->finish_parse(this->current_row_start());
-                        }
-                        else if (data_pos_ + 1 < in.size()) {
-                            auto next_ch = parse_flag(in[data_pos_ + 1]);
-                            if (next_ch >= ParseFlags::DELIMITER) {
-                                quote_escape_ = false;
-                                data_pos_++;
-                                break;
-                            }
-                            else if (next_ch == ParseFlags::QUOTE) {
-                                data_pos_ += 2;
-                                this->field_length_ += 2;
-                                this->field_has_double_quote_ = true;
-                                break;
-                            }
-                        }
-
-                        this->field_length_++;
-                        data_pos_++;
-                        break;
-
-                    default:
-                        if (this->field_length_ == 0) {
-                            quote_escape_ = true;
-                            data_pos_++;
-                            if (field_start_ == UNINITIALIZED_FIELD && data_pos_ < in.size() && !ws_flag(in[data_pos_]))
-                                field_start_ = (int)(data_pos_ - current_row_start());
-                            break;
-                        }
-
-                        this->field_length_++;
-                        data_pos_++;
-                        break;
-                    }
-                }
-
-                return this->finish_parse(this->current_row_start());
-            }
-
-            /** Create a new RawCSVDataPtr for a new chunk of data. */
-            void reset_data_ptr() {
-                this->field_policy_.begin_chunk(
-                    this->data_ptr_,
-                    this->fields_,
-                    this->parse_flags_,
-                    this->ws_flags_,
-                    this->has_ws_trimming_,
-                    this->col_names_
-                );
-            }
-
-            const WhitespaceMap& whitespace_flags() const noexcept {
-                return this->ws_flags_;
-            }
-
-            void emit_row(CSVRow&& row) {
-                if (this->output_) {
-                    csv_push_row(*this->output_, std::move(row));
-                }
-            }
-
-        private:
-            /** An array where the (i + 128)th slot determines whether ASCII character i should
-             *  be trimmed.
-             */
-            WhitespaceMap ws_flags_;
-
-            /** True when at least one whitespace trim character is configured.
-             *  Used to skip trim loops entirely in the common no-trim case.
-             */
-            bool has_ws_trimming_ = false;
-            bool quote_escape_ = false;
-            bool pending_quote_ = false;
-            bool pending_linefeed_ = false;
-            bool field_has_double_quote_ = false;
-            ParserDFAState initial_state_;
-            ParserDFAState ending_state_;
-
-            /** Where we are in the current data block. */
-            size_t data_pos_ = 0;
-
-            RowSink* output_ = nullptr;
-            ParsePolicy policy_;
-            FieldPolicy field_policy_;
-            RowPolicy row_policy_;
-
-            CONSTEXPR_17 bool ws_flag(const char ch) const noexcept {
-                return ws_flags_.data()[ch + CHAR_OFFSET];
-            }
-
-            size_t& current_row_start() {
-                return this->current_row_.data_start;
-            }
-
-            void resolve_pending_quote_at_start(csv::string_view in) {
-                using internals::ParseFlags;
-
-                if (!this->pending_quote_ || this->data_pos_ >= in.size()) {
-                    return;
-                }
-
-                const ParseFlags next_ch = this->parse_flag(in[this->data_pos_]);
-                this->pending_quote_ = false;
-
-                if (next_ch >= ParseFlags::DELIMITER) {
-                    this->quote_escape_ = false;
-                    return;
-                }
-
-                if (next_ch == ParseFlags::QUOTE) {
-                    this->quote_escape_ = true;
-                    this->field_has_double_quote_ = true;
-                    this->field_length_++;
-                    this->data_pos_++;
-                    return;
-                }
-
-                this->quote_escape_ = true;
-                this->field_length_++;
-            }
-
-            void resolve_pending_linefeed_at_start(csv::string_view in) {
-                using internals::ParseFlags;
-
-                if (!this->pending_linefeed_ || this->data_pos_ >= in.size()) {
-                    return;
-                }
-
-                this->pending_linefeed_ = false;
-                if (this->parse_flag(in[this->data_pos_]) == ParseFlags::NEWLINE) {
-                    this->data_pos_++;
-                    this->current_row_start() = this->data_pos_;
-                }
-            }
-
-            void parse_field() noexcept {
-                using internals::ParseFlags;
-                auto& in = this->data_ptr_->data;
-
-                if (field_start_ == UNINITIALIZED_FIELD)
-                    field_start_ = (int)(data_pos_ - current_row_start());
-
-#if !defined(CSV_NO_SIMD)
-                data_pos_ = find_next_non_special(in, data_pos_, this->simd_sentinels_);
-#endif
-
-                while (data_pos_ < in.size() && compound_parse_flag(in[data_pos_]) == ParseFlags::NOT_SPECIAL)
-                    data_pos_++;
-
-                field_length_ = data_pos_ - (field_start_ + current_row_start());
-            }
-
-            /** Finish parsing the current field. */
-            void push_field() {
-                const RawCSVField& field = this->field_policy_.push_field(
-                    *this->data_ptr_,
-                    *this->fields_,
-                    this->current_row_start(),
-                    this->field_start_,
-                    this->field_length_,
-                    this->field_has_double_quote_
-                );
-
-                this->policy_.push_field(field);
-                current_row_.row_length++;
-
-                field_has_double_quote_ = false;
-                field_start_ = UNINITIALIZED_FIELD;
-                field_length_ = 0;
-            }
-
-            /** Finish parsing the current record and reset row-local state. */
-            void finish_row(size_t raw_end) {
-                if (this->field_length_ > 0
-                    || this->field_start_ != UNINITIALIZED_FIELD
-                    || !this->current_row_.empty()) {
-                    this->push_field();
-                }
-
-                this->push_row(raw_end);
-                this->current_row_ = this->row_policy_.make_next_row(
-                    this->data_ptr_,
-                    this->data_pos_,
-                    this->fields_->size()
-                );
-                this->policy_.begin_row(this->current_row_);
-            }
-
-            /** Finish parsing the current row. */
-            void push_row(size_t raw_end) {
-                this->row_policy_.finalize_row(this->current_row_, *this->fields_, raw_end);
-                this->policy_.end_row(this->current_row_);
-                this->emit_row(std::move(current_row_));
-            }
-
-            ParserChunkResult parse_prepared_chunk(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                const ParserChunkOptions& options
-            ) {
-                this->field_start_ = UNINITIALIZED_FIELD;
-                this->field_length_ = 0;
-                this->field_has_double_quote_ = false;
-                this->reset_data_ptr();
-                this->data_ptr_->_data = std::move(owner);
-                this->data_ptr_->data = chunk;
-                this->data_ptr_->source_start = options.source_start;
-                this->data_ptr_->fields.reserve_for_source_size(chunk.size());
-                this->data_ptr_->field_scalars.reserve_for_source_size(chunk.size());
-                this->data_ptr_->quote_arena.reserve_for_source_size(chunk.size());
-                this->initial_state_ = options.initial_state;
-                this->current_row_ = this->row_policy_.make_initial_row(this->data_ptr_);
-                this->policy_.begin_chunk(this->data_ptr_);
-                this->policy_.begin_row(this->current_row_);
-
-                const size_t complete_prefix_length = this->parse();
-                return ParserChunkResult(options.initial_state, this->ending_state_, complete_prefix_length);
-            }
-
-            ParserDFAState current_dfa_state() const noexcept {
-                return ParserDFAState{ this->quote_escape_, this->pending_quote_, this->pending_linefeed_ };
-            }
-
-            size_t finish_parse(size_t remainder) {
-                this->ending_state_ = this->current_dfa_state();
-                this->initial_state_ = this->ending_state_.pending_linefeed
-                    ? this->ending_state_
-                    : ParserDFAState{};
-                return remainder;
-            }
-        };
-    
         namespace speculative {
         struct SpeculativeParseDiagnostics {
             size_t chunks = 0;
@@ -10157,779 +10628,6 @@ namespace csv {
         }
 
         using SpeculativeParseDiagnostics = speculative::SpeculativeParseDiagnostics;
-    }
-}
-
-namespace csv {
-    namespace internals {
-        /** Return leading BOM bytes to skip, reporting unsupported Unicode encodings.
-         *
-         *  BOM handling happens at the source-window level (CSVParseOrchestrator and
-         *  format guessing); CSVParserCore only ever sees BOM-free bytes.
-         */
-        size_t get_bom_skip(csv::string_view data, bool& utf8_bom, CSVError& error);
-
-        namespace parser {
-        struct GuessScore {
-            size_t header;
-            size_t mode_row_length;
-            double score;
-        };
-
-        inline GuessScore calculate_score(csv::string_view head, const CSVFormat& format) {
-            // Frequency counter of row length
-            std::unordered_map<size_t, size_t> row_tally = { { 0, 0 } };
-
-            // Map row lengths to row num where they first occurred
-            std::unordered_map<size_t, size_t> row_when = { { 0, 0 } };
-
-            // Parse the CSV using the low-level constructor that takes pre-built flag
-            // tables — bypasses format resolution entirely and avoids recursion back
-            // into guess_format.
-            std::vector<CSVRow> rows;
-
-            const char delimiter = resolved_delimiter(format);
-            const auto parse_flags = format.is_quoting_enabled()
-                ? make_parse_flags(delimiter, format.get_quote_char())
-                : make_parse_flags(delimiter);
-            const auto ws_flags = make_ws_flags(format.get_trim_chars());
-            auto head_owner = std::make_shared<std::string>(std::string(head));
-            CSVParserCore<std::vector<CSVRow>> parser(parse_flags, ws_flags);
-            parser.parse_chunk(*head_owner, head_owner, rows);
-            parser.end_feed();
-
-            for (size_t i = 0; i < rows.size(); i++) {
-                auto& row = rows[i];
-
-                // Ignore zero-length rows
-                if (row.size() > 0) {
-                    if (row_tally.find(row.size()) != row_tally.end()) {
-                        row_tally[row.size()]++;
-                    }
-                    else {
-                        row_tally[row.size()] = 1;
-                        row_when[row.size()] = i;
-                    }
-                }
-            }
-
-            double final_score = 0;
-            size_t header_row = 0;
-            size_t mode_row_length = 0;
-
-            // Choose the row-length group with the largest width * frequency score.
-            for (auto& pair : row_tally) {
-                const size_t row_size = pair.first;
-                const size_t row_count = pair.second;
-                const double score = (double)(row_size * row_count);
-                if (score > final_score) {
-                    final_score = score;
-                    mode_row_length = row_size;
-                    header_row = row_when[row_size];
-                }
-            }
-
-            // Prefer the first row as header when it is at least as wide as the winning group.
-            size_t first_row_length = rows.size() > 0 ? rows[0].size() : 0;
-            if (first_row_length >= mode_row_length && first_row_length > 0) {
-                header_row = 0;
-            }
-
-            return { header_row, mode_row_length, final_score };
-        }
-
-        /** Guess the delimiter used by a delimiter-separated values file. */
-        inline CSVGuessResult guess_format(
-            csv::string_view head, const std::vector<char>& delims, CSVError& error) {
-            error.clear();
-            if (delims.empty()) {
-                fail_static(error, CSVErrorCode::InvalidFormat, "At least one delimiter is required.");
-                return {',', 0, 0};
-            }
-            /** Score each row-length group for every candidate delimiter.
-             *  The highest score (row_length * count) wins, even if that
-             *  row length is not the most frequent.
-             *
-             *  Header detection: If the first row is at least as wide as the
-             *  winning group, use row 0. Otherwise use that group's first row.
-             */
-            // The parser core does not handle BOMs, so strip one here (once, not
-            // per candidate). This also rejects UTF-16/UTF-32 before guessing
-            // scores mis-decoded bytes.
-            bool utf8_bom = false;
-            const size_t bom_skip = get_bom_skip(head, utf8_bom, error);
-            if (error) return {',', 0, 0};
-            head = head.substr(bom_skip);
-
-            CSVFormat format;
-            size_t max_score = 0;
-            size_t header = 0;
-            size_t n_cols = 0;
-            char current_delim = delims[0];
-
-            for (char cand_delim : delims) {
-                if (!format.try_delimiter(cand_delim, error)) return {',', 0, 0};
-                auto result = calculate_score(head, format);
-
-                if ((size_t)result.score > max_score) {
-                    max_score = (size_t)result.score;
-                    current_delim = cand_delim;
-                    header = result.header;
-                    n_cols = result.mode_row_length;
-                }
-            }
-
-            return { current_delim, (int)header, n_cols };
-        }
-
-        /** Read the first 500KB from a seekless stream source. */
-        template<typename TStream,
-            csv::enable_if_t<std::is_base_of<std::istream, TStream>::value, int> = 0>
-        std::string get_csv_head_stream(TStream& source, CSVError& error) {
-            error.clear();
-#if !CSV_EXCEPTIONS_ENABLED
-            if (source.exceptions() != std::ios::goodbit) {
-                fail_static(error, CSVErrorCode::InvalidArgument,
-                    "Explicit CSV reads require a non-throwing stream exception mask.");
-                return {};
-            }
-#endif
-            const size_t limit = CSV_HEAD_PREVIEW_SIZE;
-            std::string buf(limit, '\0');
-            CSV_TRY {
-                source.read(&buf[0], static_cast<std::streamsize>(limit));
-            }
-            CSV_CATCH((const std::ios_base::failure&), {
-                if (!source.eof() || source.bad()) {
-                    fail_static(error, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
-                    return {};
-                }
-            })
-            if (source.bad() || (source.fail() && !source.eof())) {
-                fail_static(error, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
-                return {};
-            }
-            buf.resize(static_cast<size_t>(source.gcount()));
-            return buf;
-        }
-
-#if defined(__EMSCRIPTEN__)
-        /** Open a file-backed source and read the first 500KB through the stream path. */
-        std::string get_csv_head_stream(csv::string_view filename, CSVError& error);
-#endif
-
-#if !defined(__EMSCRIPTEN__)
-        /** Read the first 500KB from a filename using mmap.
-         *  Also returns the total file size so callers avoid a second mmap open.
-         */
-        std::pair<std::string, size_t> get_csv_head_mmap(csv::string_view filename, CSVError& error);
-#endif
-
-        /** Compatibility shim selecting stream on Emscripten and mmap otherwise. */
-        inline std::string get_csv_head(csv::string_view filename, CSVError& error) {
-#if defined(__EMSCRIPTEN__)
-            return get_csv_head_stream(filename, error);
-#else
-            return get_csv_head_mmap(filename, error).first;
-#endif
-        }
-
-        struct ResolvedFormat {
-            CSVFormat format;
-            size_t n_cols = 0;
-        };
-
-        class CSVParserDriverBase;
-        }
-    }
-
-    /** @brief Guess the delimiter, header row, and mode column count of a CSV file
-         *
-         *  **Heuristic:** For each candidate delimiter, calculate a score based on
-         *  the most common row length (mode). The delimiter with the highest score wins.
-         *
-         *  **Header Detection:**
-         *  - If the first row has >= columns than the mode, it's treated as the header
-         *  - Otherwise, the first row with the mode length is treated as the header
-         *
-         *  This approach handles:
-         *  - Headers with trailing delimiters or optional columns (wider than data rows)
-         *  - Comment lines before the actual header (first row shorter than mode)
-         *  - Standard CSVs where first row is the header
-         *
-        *  @note Score = (row_length * count_of_rows_with_that_length)
-        *  @note Also returns inferred mode-width column count (CSVGuessResult::n_cols)
-         */
-    /** Infer a file's format, reporting source and encoding failures. */
-    inline CSVGuessResult try_guess_format(csv::string_view filename, CSVError& error,
-        const std::vector<char>& delims = { ',', '|', '\t', ';', '^', '~' }) {
-        error.clear();
-        auto head = internals::parser::get_csv_head(filename, error);
-        if (error) return {',', 0, 0};
-        return internals::parser::guess_format(head, delims, error);
-    }
-
-#if CSV_EXCEPTIONS_ENABLED
-    inline CSVGuessResult guess_format(csv::string_view filename,
-        const std::vector<char>& delims = { ',', '|', '\t', ';', '^', '~' }) {
-        CSVError error;
-        auto result = try_guess_format(filename, error, delims);
-        internals::throw_error(error);
-        return result;
-    }
-#endif
-
-    namespace internals {
-        namespace parser {
-
-        class ICSVParseOrchestrator {
-        public:
-            virtual ~ICSVParseOrchestrator() {}
-
-            virtual size_t worker_count() const noexcept = 0;
-            virtual SpeculativeParseDiagnostics diagnostics() const noexcept = 0;
-            virtual size_t read_window_size(size_t chunk_size) const noexcept = 0;
-            virtual bool utf8_bom() const noexcept = 0;
-            virtual void reset_with_initial_state(ParserDFAState state) noexcept = 0;
-            virtual ParserDFAState ending_state() const noexcept = 0;
-
-            virtual CSVParseWindowResult parse_window(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                size_t base_offset,
-                size_t serial_chunk_size,
-                bool source_exhausted,
-                RowCollection& output, CSVError& error
-            ) = 0;
-        };
-
-        inline std::unique_ptr<ICSVParseOrchestrator> make_csv_parse_orchestrator(
-            const ParseFlagMap& parse_flags,
-            const WhitespaceMap& ws_flags,
-            const CSVFormat& format,
-            size_t source_size,
-            const ColNamesPtr& col_names = nullptr,
-            bool enable_speculative_parallel = true,
-            bool source_size_known = true
-        );
-
-        /** Abstract base class for source adapters.
-         *
-         *  It preserves the existing parser API while delegating byte-level
-         *  parsing to CSVParserCore.
-         */
-        class CSVParserDriverBase : public CSVParserCore<> {
-        public:
-            CSVParserDriverBase() = default;
-            CSVParserDriverBase(const CSVFormat& source_format, const ColNamesPtr& col_names) : CSVParserCore<>(source_format, col_names) {}
-            CSVParserDriverBase(
-                const ParseFlagMap& parse_flags,
-                const WhitespaceMap& ws_flags
-            ) : CSVParserCore<>(parse_flags, ws_flags) {}
-
-            virtual ~CSVParserDriverBase() {}
-
-            /** Source errors are read by the consumer only after joining its scheduler. */
-            const CSVError& error() const noexcept { return error_; }
-
-            /** Whether or not we have reached the end of source */
-            bool eof() const noexcept { return this->eof_; }
-
-            ResolvedFormat get_resolved_format() { return this->format; }
-
-            /** Parse the next block of data */
-            virtual void next(size_t bytes) = 0;
-
-            virtual SpeculativeParseDiagnostics speculative_diagnostics() const noexcept {
-                return this->parse_orchestrator_
-                    ? this->parse_orchestrator_->diagnostics()
-                    : SpeculativeParseDiagnostics();
-            }
-
-            virtual size_t parse_worker_count() const noexcept {
-                return this->parse_orchestrator_
-                    ? this->parse_orchestrator_->worker_count()
-                    : 1;
-            }
-
-            virtual bool utf8_bom() const noexcept {
-                return this->parse_orchestrator_
-                    ? this->parse_orchestrator_->utf8_bom()
-                    : false;
-            }
-
-        protected:
-            /** @name Current Stream/File State */
-            ///@{
-            bool eof_ = false;
-            CSVError error_;
-
-            ResolvedFormat format;
-
-            /** The size of the incoming CSV */
-            size_t source_size_ = 0;
-            ///@}
-
-            std::unique_ptr<ICSVParseOrchestrator> parse_orchestrator_;
-
-            virtual std::string& get_csv_head() = 0;
-
-            void resolve_format_from_head(const CSVFormat& source_format) {
-            auto head = this->get_csv_head();
-            if (error_) return;
-            // Setters reject empty candidates, but moving a format can leave its
-            // source vector empty. Validate that boundary before using resolved access.
-            if (source_format.possible_delimiters.empty()) {
-                fail_static(error_, CSVErrorCode::InvalidFormat, "At least one delimiter is required.");
-                return;
-            }
-
-            ResolvedFormat resolved;
-            resolved.format = source_format;
-
-            const bool infer_delimiter = source_format.guess_delim();
-            const bool infer_header = !source_format.header_explicitly_set_
-                && (infer_delimiter || !source_format.col_names_explicitly_set_);
-            const bool infer_n_cols = (source_format.get_header() < 0 && source_format.get_col_names().empty());
-
-            if (infer_delimiter || infer_header || infer_n_cols) {
-                auto guess_result = guess_format(head, source_format.get_possible_delims(), error_);
-                if (error_) return;
-                if (infer_delimiter) {
-                    if (!resolved.format.try_delimiter(guess_result.delim, error_)) return;
-                }
-
-                if (infer_header) {
-                    // Inferred header should not clear user-provided column names.
-                    resolved.format.header = guess_result.header_row;
-                }
-
-                resolved.n_cols = guess_result.n_cols;
-            }
-
-            const char delimiter = resolved_delimiter(resolved.format);
-            if (resolved.format.no_quote) {
-                this->set_parse_flags(
-                    make_parse_flags(delimiter),
-                    delimiter,
-                    delimiter
-                );
-            }
-            else {
-                this->set_parse_flags(
-                    make_parse_flags(delimiter, resolved.format.quote_char),
-                    delimiter,
-                    resolved.format.quote_char
-                );
-            }
-
-            this->format = resolved;
-        }
-        };
-        }
-    }
-}
-
-#if !defined(__EMSCRIPTEN__)
-namespace csv {
-    namespace internals {
-        namespace parser {
-        /** Parser for memory-mapped files.
-         *
-         *  @par Implementation
-         *  This class constructs moving windows over a file to avoid
-         *  creating massive memory maps which may require more RAM
-         *  than the user has available. It contains logic to automatically
-         *  re-align each memory map to the beginning of a CSV row.
-         *
-         *  @par Head buffer
-         *  CSVReader may prime a pre-read head buffer used for format guessing
-         *  via prime_head_for_reuse(). When provided, the first next() call
-         *  parses that buffer directly, then resumes mmap reads from the proper
-         *  file offset while preserving chunk-boundary remainder semantics.
-         */
-        class MmapParser : public CSVParserDriverBase {
-        public:
-            MmapParser(
-                csv::string_view filename,
-                const CSVFormat& format,
-                const ColNamesPtr& col_names = nullptr
-            ) : CSVParserDriverBase(format, col_names) {
-            this->_filename = std::string(filename);
-            auto head_and_size = get_csv_head_mmap(filename, error_);
-            if (error_) return;
-            this->head_ = std::move(head_and_size.first);
-            this->source_size_ = head_and_size.second;
-            this->resolve_format_from_head(format);
-            if (error_) return;
-
-            this->parse_orchestrator_ = make_csv_parse_orchestrator(
-                this->parse_flags_,
-                this->whitespace_flags(),
-                format,
-                this->source_size_,
-                col_names,
-                true
-            );
-        }
-
-            ~MmapParser();
-
-            std::string& get_csv_head() override {
-                // head_ was already populated in the constructor.
-                return this->head_;
-            }
-
-            void next(size_t bytes) override;
-
-        private:
-            /** Parse a loaded window and rewind mmap_pos to its incomplete tail.
-             *  Returns whether the window completed at least one row.
-             */
-            bool finalize_loaded_chunk(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                size_t length,
-                size_t chunk_size
-            ) {
-            const size_t base_offset = this->mmap_pos - length;
-            const bool source_exhausted = this->mmap_pos == this->source_size_;
-            CSVParseWindowResult result = this->parse_orchestrator_->parse_window(
-                chunk,
-                std::move(owner),
-                base_offset,
-                chunk_size,
-                source_exhausted,
-                this->output(), error_
-            );
-            if (error_) return false;
-
-            if (source_exhausted) {
-                this->eof_ = true;
-            }
-
-            this->mmap_pos -= (length - result.complete_prefix_length);
-            return result.completed_row();
-        }
-
-            size_t read_window_size(size_t chunk_size) const noexcept {
-            return this->parse_orchestrator_
-                ? this->parse_orchestrator_->read_window_size(chunk_size)
-                : chunk_size;
-        }
-
-            std::string _filename;
-            size_t mmap_pos = 0;
-            std::string head_;
-        };
-        }
-    }
-}
-#endif
-
-#ifdef CSV_HAS_CXX20
-#include <concepts>
-#endif
-
-#if CSV_ENABLE_THREADS
-#include <thread>
-#endif
-
-namespace csv {
-    namespace internals {
-        /** Synchronous read scheduler used by no-thread builds and runtime opt-out.
-         *
-         *  It mirrors the threaded scheduler's tiny surface so CSVReader can keep
-         *  worker-launch and exception-transfer details out of its public facade
-         *  logic.
-         */
-        class SynchronousCSVReadScheduler {
-        public:
-            SynchronousCSVReadScheduler() noexcept = default;
-
-            explicit SynchronousCSVReadScheduler(bool enabled) noexcept {
-                (void)enabled;
-            }
-
-            void set_threading_enabled(bool enabled) noexcept {
-                (void)enabled;
-            }
-
-            void run(std::function<void()> task) {
-                task();
-            }
-
-            void run(
-                std::function<void()> task,
-                const std::function<void()>& before_async_run
-            ) {
-                (void)before_async_run;
-                this->run(std::move(task));
-            }
-
-            void join() noexcept {}
-
-            bool wait_if_active(
-                const std::function<bool()>& is_waitable,
-                const std::function<void()>& wait
-            ) {
-                (void)is_waitable;
-                (void)wait;
-                return false;
-            }
-
-            void clear_exception() noexcept {}
-
-            std::exception_ptr take_exception() noexcept {
-                return nullptr;
-            }
-
-            void adopt_exception(std::exception_ptr eptr) noexcept {
-                (void)eptr;
-            }
-
-            void rethrow_exception_if_any() {}
-        };
-
-#if CSV_ENABLE_THREADS
-        /** Thread-backed scheduler selected when CSV_ENABLE_THREADS is available.
-         *
-         *  This concrete scheduler always launches a worker thread. Runtime
-         *  selection between this and SynchronousCSVReadScheduler is handled by
-         *  CSVReadScheduler below so the hot worker path has no "should I thread?"
-         *  branch.
-         */
-        class ThreadedCSVReadScheduler {
-        public:
-            ThreadedCSVReadScheduler() noexcept = default;
-
-            ThreadedCSVReadScheduler(const ThreadedCSVReadScheduler&) = delete;
-            ThreadedCSVReadScheduler& operator=(const ThreadedCSVReadScheduler&) = delete;
-
-            ~ThreadedCSVReadScheduler() {
-                this->join();
-            }
-
-            void run(
-                std::function<void()> task,
-                const std::function<void()>& before_async_run = std::function<void()>()
-            ) {
-                this->join();
-                this->clear_exception();
-
-                if (before_async_run) {
-                    before_async_run();
-                }
-
-                this->worker_ = std::thread([this, task]() mutable {
-                    this->run_now(std::move(task));
-                });
-            }
-
-            void join() noexcept {
-                if (this->worker_.joinable()) {
-                    this->worker_.join();
-                }
-            }
-
-            bool wait_if_active(
-                const std::function<bool()>& is_waitable,
-                const std::function<void()>& wait
-            ) {
-                if (is_waitable()) {
-                    wait();
-                    return true;
-                }
-
-                return false;
-            }
-
-            void clear_exception() noexcept {
-                std::lock_guard<std::mutex> lock(this->exception_lock_);
-                this->exception_ = nullptr;
-            }
-
-            std::exception_ptr take_exception() noexcept {
-                std::lock_guard<std::mutex> lock(this->exception_lock_);
-                auto eptr = this->exception_;
-                this->exception_ = nullptr;
-                return eptr;
-            }
-
-            void adopt_exception(std::exception_ptr eptr) noexcept {
-                std::lock_guard<std::mutex> lock(this->exception_lock_);
-                this->exception_ = std::move(eptr);
-            }
-
-            void rethrow_exception_if_any() {
-#if CSV_EXCEPTIONS_ENABLED
-                if (auto eptr = this->take_exception()) {
-                    std::rethrow_exception(eptr);
-                }
-#endif
-            }
-
-        private:
-            std::thread worker_;
-            std::exception_ptr exception_ = nullptr;
-            std::mutex exception_lock_;
-
-            void run_now(std::function<void()> task) noexcept {
-                CSV_TRY {
-                    task();
-                }
-                CSV_CATCH((...), {
-                    this->adopt_exception(std::current_exception());
-                })
-            }
-        };
-
-        /** Runtime scheduler selector used by CSVReader.
-         *
-         *  Keeps runtime threading policy at the boundary without virtual
-         *  dispatch. The selected concrete scheduler is stored as a void* and
-         *  identified by comparing it to the owned threaded scheduler.
-         */
-        class CSVReadScheduler {
-        public:
-            explicit CSVReadScheduler(bool threading_enabled = true) noexcept {
-                this->select(threading_enabled);
-            }
-
-            CSVReadScheduler(const CSVReadScheduler&) = delete;
-            CSVReadScheduler& operator=(const CSVReadScheduler&) = delete;
-
-            ~CSVReadScheduler() {
-                this->join();
-            }
-
-            void set_threading_enabled(bool enabled) noexcept {
-                this->join();
-                auto eptr = this->take_exception();
-                this->select(enabled);
-                this->adopt_exception(std::move(eptr));
-            }
-
-            void run(
-                std::function<void()> task,
-                const std::function<void()>& before_async_run = std::function<void()>()
-            ) {
-                if (this->is_threaded()) {
-                    this->threaded_.run(std::move(task), before_async_run);
-                }
-                else {
-                    this->sync_.run(std::move(task));
-                }
-            }
-
-            bool wait_if_active(
-                const std::function<bool()>& is_waitable,
-                const std::function<void()>& wait
-            ) {
-                return this->is_threaded()
-                    && this->threaded_.wait_if_active(is_waitable, wait);
-            }
-
-            void join() noexcept {
-                if (this->is_threaded()) {
-                    this->threaded_.join();
-                }
-            }
-
-            void clear_exception() noexcept {
-                if (this->is_threaded()) {
-                    this->threaded_.clear_exception();
-                }
-                else {
-                    this->sync_.clear_exception();
-                }
-            }
-
-            std::exception_ptr take_exception() noexcept {
-                return this->is_threaded()
-                    ? this->threaded_.take_exception()
-                    : this->sync_.take_exception();
-            }
-
-            void adopt_exception(std::exception_ptr eptr) noexcept {
-                if (this->is_threaded()) {
-                    this->threaded_.adopt_exception(std::move(eptr));
-                }
-                else {
-                    this->sync_.adopt_exception(std::move(eptr));
-                }
-            }
-
-            void rethrow_exception_if_any() {
-#if CSV_EXCEPTIONS_ENABLED
-                if (auto eptr = this->take_exception()) {
-                    std::rethrow_exception(eptr);
-                }
-#endif
-            }
-
-        private:
-            SynchronousCSVReadScheduler sync_;
-            ThreadedCSVReadScheduler threaded_;
-            void* scheduler_ = &sync_;
-
-            void select(bool threading_enabled) noexcept {
-                if (threading_enabled) {
-                    this->scheduler_ = &this->threaded_;
-                }
-                else {
-                    this->scheduler_ = &this->sync_;
-                }
-            }
-
-            bool is_threaded() const noexcept {
-                return this->scheduler_ == &this->threaded_;
-            }
-        };
-#else
-        using CSVReadScheduler = SynchronousCSVReadScheduler;
-#endif
-
-#ifdef CSV_HAS_CXX20
-        template<typename Scheduler>
-        concept CSVConcreteReadSchedulerLike = requires(
-            Scheduler scheduler,
-            std::function<void()> task,
-            std::function<void()> before_async_run,
-            std::function<bool()> is_waitable,
-            std::exception_ptr eptr
-        ) {
-            { scheduler.run(task) } -> std::same_as<void>;
-            { scheduler.run(task, before_async_run) } -> std::same_as<void>;
-            { scheduler.wait_if_active(is_waitable, before_async_run) } -> std::same_as<bool>;
-            { scheduler.join() } -> std::same_as<void>;
-            { scheduler.clear_exception() } -> std::same_as<void>;
-            { scheduler.take_exception() } -> std::same_as<std::exception_ptr>;
-            { scheduler.adopt_exception(eptr) } -> std::same_as<void>;
-            { scheduler.rethrow_exception_if_any() } -> std::same_as<void>;
-        };
-
-        template<typename Scheduler>
-        concept CSVReadSchedulerLike = CSVConcreteReadSchedulerLike<Scheduler>
-            && requires(Scheduler scheduler, bool enabled) {
-                { scheduler.set_threading_enabled(enabled) } -> std::same_as<void>;
-            };
-
-        static_assert(
-            CSVConcreteReadSchedulerLike<SynchronousCSVReadScheduler>,
-            "SynchronousCSVReadScheduler must satisfy the concrete read scheduler contract."
-        );
-#if CSV_ENABLE_THREADS
-        static_assert(
-            CSVConcreteReadSchedulerLike<ThreadedCSVReadScheduler>,
-            "ThreadedCSVReadScheduler must satisfy the concrete read scheduler contract."
-        );
-#endif
-        static_assert(
-            CSVReadSchedulerLike<CSVReadScheduler>,
-            "CSVReadScheduler must satisfy the reader-facing scheduler contract."
-        );
-#endif
     }
 }
 
@@ -11123,7 +10821,7 @@ namespace csv {
 namespace csv {
     namespace internals {
         namespace speculative {
-        constexpr size_t CSV_SPECULATIVE_PREFIX_SIZE = 64 * 1024;
+        CSV_INLINE_VARIABLE constexpr size_t CSV_SPECULATIVE_PREFIX_SIZE = 64 * 1024;
 
         struct PrefixScanResult {
             ParserDFAState ending_state;
@@ -11571,21 +11269,6 @@ namespace csv {
                 return !present;
             }
 
-            static CSVRowFragment from_row(
-                const CSVRow& row,
-                ParserDFAState initial_state = ParserDFAState(),
-                ParserDFAState ending_state = ParserDFAState(),
-                size_t chunk_offset = 0
-            ) {
-                return CSVRowFragment(
-                    row.raw_str(),
-                    row.data,
-                    initial_state,
-                    ending_state,
-                    chunk_offset + row.data_start
-                );
-            }
-
             csv::string_view bytes;
             std::shared_ptr<void> owner;
             ParserDFAState initial_state;
@@ -11606,6 +11289,16 @@ namespace csv {
                 return left;
             }
 
+            // A reader's slices share one window. Extend the view when the
+            // fragments are adjacent so repairing a row doesn't duplicate input.
+            if (left.owner && left.owner == right.owner
+                && left.bytes.data() + left.bytes.size() == right.bytes.data()) {
+                return CSVRowFragment(
+                    csv::string_view(left.bytes.data(), left.bytes.size() + right.bytes.size()),
+                    left.owner, left.initial_state, right.ending_state, left.offset
+                );
+            }
+
             auto bytes = std::make_shared<std::string>();
             bytes->reserve(left.bytes.size() + right.bytes.size());
             if (!left.bytes.empty()) {
@@ -11624,7 +11317,8 @@ namespace csv {
             );
         }
 
-        struct ParsedChunkRows {
+        template<typename Payload>
+        struct ParsedChunk {
             size_t sequence_number = 0;
             size_t offset = 0;
             csv::string_view chunk;
@@ -11632,55 +11326,57 @@ namespace csv {
             bool starts_at_record_boundary = true;
             ParserChunkResult parse_result;
             CSVRowFragment prefix_fragment;
-            std::vector<CSVRow> complete_rows;
+            Payload complete_rows;
             CSVRowFragment suffix_fragment;
         };
 
-        inline ParsedChunkRows split_parsed_chunk_rows(
+        using ParsedChunkRows = ParsedChunk<std::vector<CSVRow>>;
+
+        template<class Row>
+        inline void discard_first_record(std::vector<Row>& rows) {
+            rows.erase(rows.begin());
+        }
+
+        template<typename Payload>
+        inline ParsedChunk<Payload> split_parsed_chunk_rows(
             size_t sequence_number,
             csv::string_view chunk,
             std::shared_ptr<void> owner,
             const ParserChunkResult& parse_result,
-            std::vector<CSVRow> parsed_rows,
+            Payload parsed_rows,
             bool starts_at_record_boundary,
             size_t chunk_offset = 0
         ) {
-            ParsedChunkRows result;
+            ParsedChunk<Payload> result;
             result.sequence_number = sequence_number;
             result.offset = chunk_offset;
             result.chunk = chunk;
             result.owner = owner;
-            result.starts_at_record_boundary = starts_at_record_boundary
-                || parse_result.initial_state.pending_linefeed;
+            result.starts_at_record_boundary = starts_at_record_boundary;
             result.parse_result = parse_result;
 
-            size_t first_complete_row = 0;
-            if (!result.starts_at_record_boundary) {
-                if (parsed_rows.empty()) {
+            if (!starts_at_record_boundary && !parse_result.initial_state.pending_linefeed) {
+                if (parse_result.first_row_raw_end == ParserChunkResult::no_row) {
                     result.prefix_fragment = CSVRowFragment(
-                        chunk,
-                        owner,
-                        parse_result.initial_state,
-                        parse_result.ending_state,
-                        chunk_offset
+                        chunk, owner, parse_result.initial_state, parse_result.ending_state, chunk_offset
                     );
                     return result;
                 }
 
-                result.prefix_fragment = CSVRowFragment::from_row(
-                    parsed_rows.front(),
+                // A zero-byte prefix can complete a blank record. Retain its
+                // terminator so the repair scanner can distinguish it from EOF.
+                const size_t prefix_length = std::max(size_t(1), parse_result.first_row_raw_end);
+                result.prefix_fragment = CSVRowFragment(
+                    chunk.substr(0, prefix_length),
+                    owner,
                     parse_result.initial_state,
                     ParserDFAState(),
                     chunk_offset
                 );
-                first_complete_row = 1;
+                discard_first_record(parsed_rows);
             }
 
-            result.complete_rows.reserve(parsed_rows.size() - first_complete_row);
-            for (size_t i = first_complete_row; i < parsed_rows.size(); ++i) {
-                result.complete_rows.push_back(std::move(parsed_rows[i]));
-            }
-
+            result.complete_rows = std::move(parsed_rows);
             if (parse_result.complete_prefix_length < chunk.size()) {
                 result.suffix_fragment = CSVRowFragment(
                     chunk.substr(parse_result.complete_prefix_length),
@@ -11694,12 +11390,12 @@ namespace csv {
             return result;
         }
 
-        template<typename Parser>
-        inline std::vector<CSVRow> materialize_row_fragment(
+        template<typename Payload = std::vector<CSVRow>, typename Parser>
+        inline Payload materialize_row_fragment(
             Parser& parser,
             const CSVRowFragment& fragment
         ) {
-            std::vector<CSVRow> rows;
+            Payload rows;
             if (fragment.empty()) {
                 return rows;
             }
@@ -11714,61 +11410,45 @@ namespace csv {
             return rows;
         }
 
-        template<typename Parser>
-        inline ParsedChunkRows repair_parsed_chunk_rows(
+        template<typename Payload, typename Parser>
+        inline ParsedChunk<Payload> parse_and_split_chunk(
             Parser& parser,
-            const ParsedChunkRows& chunk,
-            ParserDFAState corrected_initial_state
+            size_t sequence_number,
+            csv::string_view bytes,
+            const std::shared_ptr<void>& owner,
+            const ParserChunkOptions& options,
+            bool starts_at_record_boundary,
+            size_t record_capacity = 0
         ) {
-            std::vector<CSVRow> parsed_rows;
-
-            const ParserChunkResult parse_result = parser.parse_chunk(
-                chunk.chunk,
-                chunk.owner,
-                parsed_rows,
-                ParserChunkOptions(corrected_initial_state, chunk.offset)
-            );
-
+            Payload records;
+            if (record_capacity && record_capacity <= records.max_size()) {
+                records.reserve(record_capacity);
+            }
+            const ParserChunkResult result = parser.parse_chunk(bytes, owner, records, options);
             return split_parsed_chunk_rows(
-                chunk.sequence_number,
-                chunk.chunk,
-                chunk.owner,
-                parse_result,
-                std::move(parsed_rows),
-                chunk.starts_at_record_boundary,
-                chunk.offset
+                sequence_number, bytes, owner, result, std::move(records),
+                starts_at_record_boundary, options.source_start
             );
         }
 
-        /** Minimal parser shell for caller-owned chunks.
-         *
-         *  The SIGMOD-style speculative path treats input sourcing as an
-         *  external concern. This parser core only needs delimiter/whitespace state.
-         */
+        template<typename Payload, typename Parser>
+        inline ParsedChunk<Payload> repair_parsed_chunk_rows(
+            Parser& parser,
+            const ParsedChunk<Payload>& chunk,
+            ParserDFAState corrected_initial_state
+        ) {
+            return parse_and_split_chunk<Payload>(
+                parser,
+                chunk.sequence_number,
+                chunk.chunk,
+                chunk.owner,
+                ParserChunkOptions(corrected_initial_state, chunk.offset),
+                chunk.starts_at_record_boundary
+            );
+        }
+
         template<bool EagerClassify = false>
-        class ChunkParserCoreT : public CSVParserCore<
-            std::vector<CSVRow>,
-            PermissiveParsePolicy,
-            CSVRowFieldPolicy<EagerClassify>,
-            CSVRowRowPolicy> {
-            using Base = CSVParserCore<
-                std::vector<CSVRow>,
-                PermissiveParsePolicy,
-                CSVRowFieldPolicy<EagerClassify>,
-                CSVRowRowPolicy>;
-
-        public:
-            ChunkParserCoreT(
-                const ParseFlagMap& parse_flags,
-                const WhitespaceMap& ws_flags
-            ) : Base(parse_flags, ws_flags) {}
-
-            ChunkParserCoreT(
-                const ParseFlagMap& parse_flags,
-                const WhitespaceMap& ws_flags,
-                const ColNamesPtr& col_names
-            ) : Base(parse_flags, ws_flags, col_names) {}
-        };
+        using ChunkParserCoreT = CSVParserCore<std::vector<CSVRow>, EagerClassify>;
 
         using ChunkParserCore = ChunkParserCoreT<false>;
         }
@@ -11780,7 +11460,10 @@ namespace csv {
 namespace csv {
     namespace internals {
         namespace speculative {
-        template<typename RowSink, typename Parser = CSVParserCore<std::vector<CSVRow>>>
+        template<
+            typename RowSink,
+            typename Parser = CSVParserCore<std::vector<CSVRow>>,
+            typename Payload = std::vector<CSVRow>>
         class SpeculativeParseValidator {
         public:
             SpeculativeParseValidator(
@@ -11791,7 +11474,7 @@ namespace csv {
                 output_(output),
                 expected_start_state_(initial_state) {}
 
-            ParserChunkResult validate_and_release(ParsedChunkRows&& chunk) {
+            ParserChunkResult validate_and_release(ParsedChunk<Payload>&& chunk) {
                 if (!parser_dfa_state_equal(chunk.parse_result.initial_state, this->expected_start_state_)) {
                     chunk = repair_parsed_chunk_rows(
                         this->repair_parser_,
@@ -11829,7 +11512,7 @@ namespace csv {
             }
 
         private:
-            void release(ParsedChunkRows&& chunk) {
+            void release(ParsedChunk<Payload>&& chunk) {
                 if (!chunk.prefix_fragment.empty()) {
                     if (!this->pending_suffix_.empty()) {
                         this->pending_suffix_ = concatenate_row_fragments(
@@ -11860,7 +11543,7 @@ namespace csv {
                     return;
                 }
 
-                auto rows = materialize_row_fragment(this->repair_parser_, this->pending_suffix_);
+                auto rows = materialize_row_fragment<Payload>(this->repair_parser_, this->pending_suffix_);
                 csv_append_rows(this->output_, std::move(rows));
 
                 this->pending_suffix_ = CSVRowFragment();
@@ -11882,6 +11565,55 @@ namespace csv {
 
 namespace csv {
     namespace internals {
+        namespace parser {
+        template<class Plan, class Record>
+        class BoundChunkParser {
+        public:
+            BoundChunkParser(const ParseFlagMap& flags, const WhitespaceMap& whitespace, const Plan* plan)
+                : scanner_(flags, whitespace), plan_(plan) {}
+
+            ParserChunkResult parse_chunk(csv::string_view bytes, const std::shared_ptr<void>& owner,
+                std::vector<Record>& output, const ParserChunkOptions& options) {
+                output_ = &output;
+                auto sink = row_sink();
+                return scanner_.parse_chunk(bytes, sink.views ? owner : std::shared_ptr<void>{}, sink, options);
+            }
+
+            void release_chunk() noexcept {}
+
+            void end_feed() {
+                auto sink = row_sink();
+                scanner_.set_output(sink);
+                scanner_.end_feed();
+            }
+
+        private:
+            BoundRowSink row_sink() {
+                return { plan_->columns, row_.backing(), this,
+                    [](void* context) {
+                        auto& parser = *static_cast<BoundChunkParser*>(context);
+                        parser.plan_->begin(parser.row_);
+                    },
+                    [](void* context, size_t slot, csv::string_view text) {
+                        auto& parser = *static_cast<BoundChunkParser*>(context);
+                        parser.plan_->field(parser.row_, slot, text);
+                    },
+                    [](void* context, size_t width, csv::string_view raw, size_t source_offset) {
+                        auto& parser = *static_cast<BoundChunkParser*>(context);
+                        parser.row_.width = width;
+                        parser.row_.source_offset = source_offset;
+                        parser.row_.raw_length = raw.size();
+                        parser.output_->push_back(std::move(parser.row_));
+                    } };
+            }
+
+            BoundScanner scanner_;
+            const Plan* plan_;
+            Record row_;
+            std::vector<Record>* output_ = nullptr;
+        };
+        }
+
         namespace speculative {
         struct SpeculativeParseChunk {
             size_t sequence_number = 0;
@@ -11942,28 +11674,37 @@ namespace csv {
             return chunks;
         }
 
-        template<bool EagerClassify = false>
-        class ParallelCSVParser {
+        template<typename Parser, typename Payload, typename Config>
+        class ParallelChunkParser {
         public:
-            ParallelCSVParser(
+            ParallelChunkParser(
                 const ParseFlagMap& parse_flags,
                 const WhitespaceMap& ws_flags,
                 size_t worker_count = 1,
-                const ColNamesPtr& col_names = nullptr
+                const Config& config = Config()
+            ) : ParallelChunkParser(parse_flags, ws_flags,
+                std::make_shared<internals::parallel::IndexedTaskPool>(worker_count == 0 ? 1 : worker_count),
+                config) {}
+
+            ParallelChunkParser(
+                const ParseFlagMap& parse_flags,
+                const WhitespaceMap& ws_flags,
+                const std::shared_ptr<internals::parallel::IndexedTaskPool>& task_pool,
+                const Config& config
             ) : parse_flags_(parse_flags),
                 ws_flags_(ws_flags),
-                col_names_(col_names),
-                task_pool_(worker_count == 0 ? 1 : worker_count) {
+                config_(config),
+                task_pool_(task_pool) {
                 this->init_worker_parsers();
             }
 
-            ~ParallelCSVParser() {}
+            ~ParallelChunkParser() {}
 
-            ParallelCSVParser(const ParallelCSVParser&) = delete;
-            ParallelCSVParser& operator=(const ParallelCSVParser&) = delete;
+            ParallelChunkParser(const ParallelChunkParser&) = delete;
+            ParallelChunkParser& operator=(const ParallelChunkParser&) = delete;
 
-            ParsedChunkRows parse_chunk(const SpeculativeParseChunk& chunk) const {
-                ChunkParserCoreT<EagerClassify> parser(this->parse_flags_, this->ws_flags_, this->col_names_);
+            ParsedChunk<Payload> parse_chunk(const SpeculativeParseChunk& chunk) const {
+                Parser parser(this->parse_flags_, this->ws_flags_, this->config_);
                 return this->parse_chunk_with(parser, chunk);
             }
 
@@ -11979,11 +11720,11 @@ namespace csv {
                     observe_speculation(result.diagnostics, chunks[i].speculation);
                 }
 
-                std::vector<ParsedChunkRows> parsed(chunks.size());
+                std::vector<ParsedChunk<Payload>> parsed(chunks.size());
                 this->parse_chunks_into(chunks, parsed);
 
-                ChunkParserCoreT<EagerClassify> repair_parser(this->parse_flags_, this->ws_flags_, this->col_names_);
-                SpeculativeParseValidator<RowSink, ChunkParserCoreT<EagerClassify>> validator(repair_parser, output);
+                Parser repair_parser(this->parse_flags_, this->ws_flags_, this->config_);
+                SpeculativeParseValidator<RowSink, Parser, Payload> validator(repair_parser, output);
                 for (size_t i = 0; i < parsed.size(); ++i) {
                     validator.validate_and_release(std::move(parsed[i]));
                 }
@@ -12006,40 +11747,47 @@ namespace csv {
             }
 
         private:
-            ParsedChunkRows parse_chunk_with(
-                ChunkParserCoreT<EagerClassify>& parser,
+            // Reserve once using the density already measured by the speculative prefix scan.
+            // A dense prefix can misrepresent the rest. Limit the hint to twice the input bytes.
+            static size_t estimated_rows(const SpeculativeParseChunk& chunk) noexcept {
+                const auto& sample = chunk.speculation;
+                const size_t rows = sample.assumed_start_state.quote_escape
+                    ? sample.inside_scan.records_seen : sample.outside_scan.records_seen;
+                if (!rows || !sample.prefix_length) return 0;
+                const size_t bytes_per_row = std::max(size_t(1), sample.prefix_length / rows);
+                const size_t max_bytes = std::min(chunk.bytes.size(), (std::numeric_limits<size_t>::max)() / 2) * 2;
+                const size_t limit = max_bytes / sizeof(typename Payload::value_type);
+                const size_t estimate = std::min(limit, chunk.bytes.size() / bytes_per_row);
+                return estimate + std::min(estimate / 10, limit - estimate);
+            }
+
+            ParsedChunk<Payload> parse_chunk_with(
+                Parser& parser,
                 const SpeculativeParseChunk& chunk
             ) const {
-                std::vector<CSVRow> rows;
-                const ParserChunkResult parse_result = parser.parse_chunk(
-                    chunk.bytes,
-                    chunk.owner,
-                    rows,
-                    ParserChunkOptions(chunk.speculation.assumed_start_state, chunk.offset)
-                );
-
-                ParsedChunkRows result = split_parsed_chunk_rows(
+                auto parsed = parse_and_split_chunk<Payload>(
+                    parser,
                     chunk.sequence_number,
                     chunk.bytes,
                     chunk.owner,
-                    parse_result,
-                    std::move(rows),
+                    ParserChunkOptions(chunk.speculation.assumed_start_state, chunk.offset),
                     chunk.starts_at_record_boundary,
-                    chunk.offset
+                    estimated_rows(chunk)
                 );
-                return result;
+                parser.release_chunk();
+                return parsed;
             }
 
             void parse_chunks_into(
                 const std::vector<SpeculativeParseChunk>& chunks,
-                std::vector<ParsedChunkRows>& parsed
+                std::vector<ParsedChunk<Payload>>& parsed
             ) {
-                if (this->task_pool_.worker_count() > 1 && chunks.size() > 1) {
+                if (this->task_pool_->worker_count() > 1 && chunks.size() > 1) {
                     this->parse_chunks_parallel(chunks, parsed);
                     return;
                 }
 
-                ChunkParserCoreT<EagerClassify> parser(this->parse_flags_, this->ws_flags_, this->col_names_);
+                Parser parser(this->parse_flags_, this->ws_flags_, this->config_);
                 for (size_t i = 0; i < chunks.size(); ++i) {
                     parsed[i] = this->parse_chunk_with(parser, chunks[i]);
                 }
@@ -12047,9 +11795,9 @@ namespace csv {
 
             void parse_chunks_parallel(
                 const std::vector<SpeculativeParseChunk>& chunks,
-                std::vector<ParsedChunkRows>& parsed
+                std::vector<ParsedChunk<Payload>>& parsed
             ) {
-                this->task_pool_.parallel_for(chunks.size(), [this, &chunks, &parsed](
+                this->task_pool_->parallel_for(chunks.size(), [this, &chunks, &parsed](
                     size_t worker_index,
                     size_t task_index
                 ) {
@@ -12062,7 +11810,7 @@ namespace csv {
             }
 
             void init_worker_parsers() {
-                const size_t worker_count = this->task_pool_.worker_count();
+                const size_t worker_count = this->task_pool_->worker_count();
                 if (worker_count <= 1) {
                     return;
                 }
@@ -12070,22 +11818,1133 @@ namespace csv {
                 this->worker_parsers_.reserve(worker_count);
                 for (size_t i = 0; i < worker_count; ++i) {
                     this->worker_parsers_.push_back(
-                        ChunkParserCoreT<EagerClassify>(this->parse_flags_, this->ws_flags_, this->col_names_)
+                        Parser(this->parse_flags_, this->ws_flags_, this->config_)
                     );
                 }
             }
 
             ParseFlagMap parse_flags_;
             WhitespaceMap ws_flags_;
-            ColNamesPtr col_names_;
-            internals::parallel::IndexedTaskPool task_pool_;
-            std::vector<ChunkParserCoreT<EagerClassify>> worker_parsers_;
+            Config config_;
+            std::shared_ptr<internals::parallel::IndexedTaskPool> task_pool_;
+            std::vector<Parser> worker_parsers_;
         };
+
+        template<bool EagerClassify = false>
+        using ParallelCSVParser = ParallelChunkParser<
+            ChunkParserCoreT<EagerClassify>, std::vector<CSVRow>, ColNamesPtr>;
+
         }
     }
 }
 
 #endif
+
+namespace csv {
+    namespace internals {
+        /** Return leading BOM bytes to skip, reporting unsupported Unicode encodings.
+         *
+         *  BOM handling happens at the source-window level (CSVParseOrchestrator and
+         *  format guessing); CSVParserCore only ever sees BOM-free bytes.
+         */
+        inline size_t get_bom_skip(csv::string_view data, bool& utf8_bom, CSVError& error) {
+            error.clear();
+            utf8_bom = false;
+
+            if (data.size() >= 4) {
+                const unsigned char b0 = static_cast<unsigned char>(data[0]);
+                const unsigned char b1 = static_cast<unsigned char>(data[1]);
+                const unsigned char b2 = static_cast<unsigned char>(data[2]);
+                const unsigned char b3 = static_cast<unsigned char>(data[3]);
+
+                if ((b0 == 0xFF && b1 == 0xFE && b2 == 0x00 && b3 == 0x00)
+                    || (b0 == 0x00 && b1 == 0x00 && b2 == 0xFE && b3 == 0xFF)) {
+                    fail_static(error, CSVErrorCode::UnsupportedEncoding, ERROR_UNSUPPORTED_UTF32);
+                    return 0;
+                }
+            }
+
+            if (data.size() >= 3) {
+                const unsigned char b0 = static_cast<unsigned char>(data[0]);
+                const unsigned char b1 = static_cast<unsigned char>(data[1]);
+                const unsigned char b2 = static_cast<unsigned char>(data[2]);
+
+                if (b0 == 0xEF && b1 == 0xBB && b2 == 0xBF) {
+                    utf8_bom = true;
+                    return 3;
+                }
+            }
+
+            if (data.size() >= 2) {
+                const unsigned char b0 = static_cast<unsigned char>(data[0]);
+                const unsigned char b1 = static_cast<unsigned char>(data[1]);
+
+                if ((b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)) {
+                    fail_static(error, CSVErrorCode::UnsupportedEncoding, ERROR_UNSUPPORTED_UTF16);
+                    return 0;
+                }
+            }
+
+            return 0;
+        }
+
+        namespace parser {
+        struct GuessScore {
+            size_t header;
+            size_t mode_row_length;
+            double score;
+            RecordSample sample;
+        };
+
+        inline GuessScore calculate_score(csv::string_view head, const CSVFormat& format) {
+            const char delimiter = resolved_delimiter(format);
+            const auto parse_flags = format.is_quoting_enabled()
+                ? make_parse_flags(delimiter, format.get_quote_char())
+                : make_parse_flags(delimiter);
+            const auto ws_flags = make_ws_flags(format.get_trim_chars());
+            // Keep the original hash-table insertion order for equal-score widths.
+            std::unordered_map<size_t, std::pair<size_t, size_t>> counts = {{0, {0, 0}}};
+            size_t row_index = 0;
+            size_t first_row_length = 0;
+            auto count_width = [&](size_t width) {
+                if (row_index == 0) first_row_length = width;
+                if (width) {
+                    auto& frequency = counts[width];
+                    if (frequency.first++ == 0) frequency.second = row_index;
+                }
+                ++row_index; // Blank rows also count toward the header's physical index.
+            };
+            const auto sample = scan_row_widths(head, parse_flags, ws_flags, true, count_width);
+
+            double final_score = 0;
+            size_t header_row = 0;
+            size_t mode_row_length = 0;
+
+            // Choose the row-length group with the largest width * frequency score.
+            for (const auto& pair : counts) {
+                const size_t row_size = pair.first;
+                const size_t row_count = pair.second.first;
+                const double score = (double)(row_size * row_count);
+                if (score > final_score) {
+                    final_score = score;
+                    mode_row_length = row_size;
+                    header_row = pair.second.second;
+                }
+            }
+
+            // Prefer the first row as header when it is at least as wide as the winning group.
+            if (first_row_length >= mode_row_length && first_row_length > 0) {
+                header_row = 0;
+            }
+
+            return { header_row, mode_row_length, final_score, sample };
+        }
+
+        /** Guess the delimiter used by a delimiter-separated values file. */
+        inline CSVGuessResult guess_format(
+            csv::string_view head, const std::vector<char>& delims, CSVError& error,
+            RecordSample* sample = nullptr) {
+            error.clear();
+            if (sample) *sample = {};
+            if (delims.empty()) {
+                fail_static(error, CSVErrorCode::InvalidFormat, "At least one delimiter is required.");
+                return {',', 0, 0};
+            }
+            /** Score each row-length group for every candidate delimiter.
+             *  The highest score (row_length * count) wins, even if that
+             *  row length is not the most frequent.
+             *
+             *  Header detection: If the first row is at least as wide as the
+             *  winning group, use row 0. Otherwise use that group's first row.
+             */
+            // The parser core does not handle BOMs, so strip one here (once, not
+            // per candidate). This also rejects UTF-16/UTF-32 before guessing
+            // scores mis-decoded bytes.
+            bool utf8_bom = false;
+            const size_t bom_skip = get_bom_skip(head, utf8_bom, error);
+            if (error) return {',', 0, 0};
+            head = head.substr(bom_skip);
+
+            CSVFormat format;
+            size_t max_score = 0;
+            size_t header = 0;
+            size_t n_cols = 0;
+            char current_delim = delims[0];
+
+            for (char cand_delim : delims) {
+                if (!format.try_delimiter(cand_delim, error)) return {',', 0, 0};
+                auto result = calculate_score(head, format);
+
+                if ((size_t)result.score > max_score) {
+                    max_score = (size_t)result.score;
+                    current_delim = cand_delim;
+                    header = result.header;
+                    n_cols = result.mode_row_length;
+                    if (sample) {
+                        *sample = result.sample;
+                        sample->bytes += bom_skip; // Match the source window's absolute offset.
+                    }
+                }
+            }
+
+            return { current_delim, (int)header, n_cols };
+        }
+
+        template<typename TStream>
+        size_t read_stream_bytes(TStream& source, char* destination, size_t size, CSVError& error) {
+#if !CSV_EXCEPTIONS_ENABLED
+            if (source.exceptions() != std::ios::goodbit) {
+                fail_static(error, CSVErrorCode::InvalidArgument,
+                    "Explicit CSV reads require a non-throwing stream exception mask.");
+                return 0;
+            }
+#endif
+            CSV_TRY {
+                source.read(destination, static_cast<std::streamsize>(size));
+            }
+            CSV_CATCH((const std::ios_base::failure&), {
+                if (!source.eof() || source.bad()) {
+                    fail_static(error, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
+                    return 0;
+                }
+            })
+            if (source.bad() || (source.fail() && !source.eof())) {
+                fail_static(error, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
+                return 0;
+            }
+            return static_cast<size_t>(source.gcount());
+        }
+
+        /** Read the first 500KB from a seekless stream source. */
+        template<typename TStream,
+            csv::enable_if_t<std::is_base_of<std::istream, TStream>::value, int> = 0>
+        std::string get_csv_head_stream(TStream& source, CSVError& error) {
+            error.clear();
+            std::string buf(CSV_HEAD_PREVIEW_SIZE, '\0');
+            buf.resize(read_stream_bytes(source, &buf[0], buf.size(), error));
+            return buf;
+        }
+
+#if defined(__EMSCRIPTEN__)
+        /** Open a file-backed source and read the first 500KB through the stream path. */
+        inline std::string get_csv_head_stream(csv::string_view filename, CSVError& error) {
+            error.clear();
+            std::ifstream infile(std::string(filename), std::ios::binary);
+            if (!infile.is_open()) {
+                fail(error, CSVErrorCode::OpenFailed, make_prefixed_message(ERROR_CANNOT_OPEN_FILE, filename));
+                return {};
+            }
+            return get_csv_head_stream(infile, error);
+        }
+#endif
+
+#if !defined(__EMSCRIPTEN__)
+        /** Read the format preview and obtain the total size for the mmap adapter. */
+        inline std::pair<std::string, size_t> get_csv_head_mmap(csv::string_view filename, CSVError& failure,
+            size_t budget = CSV_HEAD_PREVIEW_SIZE) {
+            failure.clear();
+            errno = 0;
+            std::ifstream input(std::string(filename), std::ios::binary | std::ios::ate);
+            const std::streamoff length = input ? static_cast<std::streamoff>(input.tellg()) : std::streamoff(-1);
+            if (length < 0 || static_cast<uintmax_t>(length) > (std::numeric_limits<size_t>::max)()) {
+                const std::error_code system_error = length >= 0
+                    ? std::make_error_code(std::errc::value_too_large)
+                    : (errno ? std::error_code(errno, std::generic_category())
+                             : std::make_error_code(std::errc::io_error));
+                fail(failure, CSVErrorCode::OpenFailed, make_prefixed_message(ERROR_CANNOT_OPEN_FILE, filename));
+                failure.system = system_error;
+                return {};
+            }
+            const size_t file_size = static_cast<size_t>(length);
+            if (file_size == 0 || budget == 0) return { {}, file_size };
+            input.seekg(0);
+            std::string head(std::min(file_size, std::min(budget, CSV_HEAD_PREVIEW_SIZE)), '\0');
+            head.resize(read_stream_bytes(input, &head[0], head.size(), failure));
+            return { std::move(head), file_size };
+        }
+#endif
+
+        /** Read the format preview from a file. */
+        inline std::string get_csv_head(csv::string_view filename, CSVError& error) {
+#if defined(__EMSCRIPTEN__)
+            return get_csv_head_stream(filename, error);
+#else
+            return get_csv_head_mmap(filename, error).first;
+#endif
+        }
+
+        struct ResolvedFormat {
+            CSVFormat format;
+            size_t n_cols = 0;
+        };
+
+        class CSVParserDriverBase;
+        }
+    }
+
+    /** @brief Guess the delimiter, header row, and mode column count of a CSV file
+         *
+         *  **Heuristic:** For each candidate delimiter, calculate a score based on
+         *  the most common row length (mode). The delimiter with the highest score wins.
+         *
+         *  **Header Detection:**
+         *  - If the first row has >= columns than the mode, it's treated as the header
+         *  - Otherwise, the first row with the mode length is treated as the header
+         *
+         *  This approach handles:
+         *  - Headers with trailing delimiters or optional columns (wider than data rows)
+         *  - Comment lines before the actual header (first row shorter than mode)
+         *  - Standard CSVs where first row is the header
+         *
+        *  @note Score = (row_length * count_of_rows_with_that_length)
+        *  @note Also returns inferred mode-width column count (CSVGuessResult::n_cols)
+         */
+    /** Infer a file's format, reporting source and encoding failures. */
+    inline CSVGuessResult try_guess_format(csv::string_view filename, CSVError& error,
+        const std::vector<char>& delims = { ',', '|', '\t', ';', '^', '~' }) {
+        error.clear();
+        auto head = internals::parser::get_csv_head(filename, error);
+        if (error) return {',', 0, 0};
+        return internals::parser::guess_format(head, delims, error);
+    }
+
+#if CSV_EXCEPTIONS_ENABLED
+    inline CSVGuessResult guess_format(csv::string_view filename,
+        const std::vector<char>& delims = { ',', '|', '\t', ';', '^', '~' }) {
+        CSVError error;
+        auto result = try_guess_format(filename, error, delims);
+        internals::throw_error(error);
+        return result;
+    }
+#endif
+
+    namespace internals {
+        namespace parser {
+
+        struct CSVSourceWindow {
+            csv::string_view bytes;
+            std::shared_ptr<void> owner;
+            size_t offset = 0;
+            size_t capacity = 0; // Stream buffer capacity, including any consumed prefix.
+            size_t staged_budget = 0; // A provisional physical window below the stream's threshold.
+            bool exhausted = false;
+            bool head = false;
+        };
+
+#if CSV_ENABLE_THREADS
+        using ParseBoundWindow = std::function<speculative::ParallelCSVParseResult(
+            const CSVSourceWindow&, const ParseFlagMap&, const WhitespaceMap&,
+            const std::shared_ptr<parallel::IndexedTaskPool>&,
+            const std::vector<speculative::SpeculativeParseChunk>&)>;
+#endif
+
+        class ICSVParseOrchestrator {
+        public:
+            virtual ~ICSVParseOrchestrator() {}
+
+            virtual size_t worker_count() const noexcept = 0;
+            virtual SpeculativeParseDiagnostics diagnostics() const noexcept = 0;
+            virtual bool utf8_bom() const noexcept = 0;
+            virtual void reset_with_initial_state(ParserDFAState state) noexcept = 0;
+            virtual ParserDFAState ending_state() const noexcept = 0;
+
+            virtual void set_output(RowCollection&) = 0;
+#if CSV_ENABLE_THREADS
+            virtual void set_output(SingleThreadDeque<CSVRow>&) = 0;
+#endif
+            virtual CSVRow pop_header() = 0;
+            virtual CSVParseWindowResult parse_window(
+                const CSVSourceWindow&, size_t budget, CSVError& error
+            ) = 0;
+
+            virtual CSVParseWindowResult parse_header(
+                const CSVSourceWindow&, size_t limit, CSVError&) = 0;
+            virtual CSVParseWindowResult parse_bound(
+                const CSVSourceWindow&, BoundRowSink&, bool resume, CSVError&) = 0;
+#if CSV_ENABLE_THREADS
+            virtual CSVParseWindowResult parse_bound_window(
+                const CSVSourceWindow&, size_t, const ParseBoundWindow&, CSVError&) = 0;
+#endif
+        };
+
+        inline std::unique_ptr<ICSVParseOrchestrator> make_csv_parse_orchestrator(
+            const ParseFlagMap& parse_flags,
+            const WhitespaceMap& ws_flags,
+            const CSVFormat& format,
+            size_t source_size,
+            const ColNamesPtr& col_names = nullptr,
+            bool enable_speculative_parallel = true,
+            bool source_size_known = true
+        );
+
+        /** Abstract base class for source adapters.
+         *
+         *  It preserves the existing parser API while delegating byte-level
+         *  parsing to CSVParserCore.
+         */
+        class CSVParserDriverBase : public CSVParserCore<> {
+        public:
+            CSVParserDriverBase() = default;
+            CSVParserDriverBase(const CSVFormat& source_format, const ColNamesPtr& col_names) : CSVParserCore<>(source_format, col_names) {}
+            CSVParserDriverBase(
+                const ParseFlagMap& parse_flags,
+                const WhitespaceMap& ws_flags
+            ) : CSVParserCore<>(parse_flags, ws_flags) {}
+
+            virtual ~CSVParserDriverBase() {}
+
+            /** Source errors are read by the consumer only after joining its scheduler. */
+            const CSVError& error() const noexcept { return error_; }
+
+            /** Whether or not we have reached the end of source */
+            bool eof() const noexcept { return this->eof_; }
+
+            ResolvedFormat get_resolved_format() { return this->format; }
+
+            /** Parse the next block of data */
+            virtual void next(size_t bytes = CSV_CHUNK_SIZE_DEFAULT);
+
+            /** Share the automatic budget between input and decoded CSVRow
+             *  bytes. read_window retries long records at the full budget.
+             *  Explicit budgets and bound reads keep their original windows. */
+            void next_rows() {
+                const auto budget = format.format.get_chunk_size();
+                // Avoid a second parse window when the entire file fits in one.
+                const bool fits = source_size_ != 0 && source_size_ <= budget;
+                next(uses_automatic_source_budget() && !fits ? budget / 2 : budget);
+            }
+
+            void set_output(RowCollection& output) {
+                CSVParserCore<>::set_output(output);
+                parse_orchestrator_->set_output(output);
+            }
+
+            void set_output(ReaderQueue<CSVRow>& queue) {
+#if CSV_ENABLE_THREADS
+                if (queue.shared()) {
+                    set_output(*queue.shared());
+                    return;
+                }
+#endif
+                parse_orchestrator_->set_output(queue.local());
+            }
+
+            void next_header(size_t bytes, size_t limit) {
+            if (eof_ || error_) return;
+            const bool retained = !refill_window_;
+            const bool preview = !retained && load_header_preview(window_);
+            if (!preview && !prepare_window(bytes)) return;
+            if (preview) {
+                resident_bytes_ = window_.bytes;
+                resident_offset_ = window_.offset;
+            }
+            const bool short_window = preview || retained || window_.head || window_.staged_budget != 0;
+            const auto result = parse_orchestrator_->parse_header(window_, limit, error_);
+            if (error_) return;
+            const bool need_more = limit != 0 && !result.completed_row();
+            // Fold any unread preview bytes into a full source window on the
+            // next read so speculation still sees the requested data window.
+            consume_window(result.complete_prefix_length, need_more || (preview && !window_.exhausted));
+            if (need_more && retry_incomplete_window(bytes, short_window, result.complete_prefix_length)) {
+                next_header(bytes, limit);
+            }
+        }
+            CSVRow pop_header_row() {
+            auto row = parse_orchestrator_->pop_header();
+            // Blank preamble rows affect the header index but were never counted.
+            if (guessed_sample_.rows && row.size()) --guessed_sample_.rows;
+            return row;
+        }
+            size_t record_capacity_hint(size_t record_size) const {
+            // Reuse the unread file preview after header processing. Don't rescan
+            // an entire small file or request additional bytes from a stream.
+            if (!window_.head || window_.exhausted || window_.bytes.empty() ||
+                window_.offset >= source_size_) return 0;
+            auto sample = guessed_sample_;
+            if (sample.bytes) {
+                if (sample.bytes <= window_.offset) return 0;
+                sample.bytes -= window_.offset;
+            } else {
+                const auto preview = window_.bytes.substr(0, 64 * 1024);
+                sample = scan_row_widths(preview, parse_flags_, whitespace_flags(), false, [](size_t) {});
+            }
+            // Ignore a partial final record and avoid extrapolating from very few rows.
+            // Integer division rounds down the mean width. Cap the speculative
+            // allocation at the remaining file size even for very narrow rows.
+            if (sample.rows < 64) return 0;
+            return (source_size_ - window_.offset) / (std::max)(record_size, sample.bytes / sample.rows);
+        }
+            bool next_bound(size_t bytes, BoundRowSink& sink) {
+            const bool produced = read_window(bytes, [&](const CSVSourceWindow& window, size_t) {
+                const bool resume = resume_bound_;
+                // If the sink throws, retry from the driver's last completed record.
+                resume_bound_ = false;
+                return parse_orchestrator_->parse_bound(window, sink, resume, error_);
+            }, true);
+            resume_bound_ = produced && !refill_window_;
+            return produced;
+        }
+            csv::string_view resident_text(size_t offset) const noexcept {
+            const size_t index = offset - resident_offset_;
+            const bool in_window = offset >= resident_offset_ && index < resident_bytes_.size();
+            assert(in_window);
+            return in_window ? resident_bytes_.substr(index) : csv::string_view{};
+        }
+#if CSV_ENABLE_THREADS
+            void resume_at_record(size_t offset) {
+            const auto text = resident_text(offset);
+            if (text.empty()) {
+                fail_static(error_, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
+                return;
+            }
+            window_.bytes = text;
+            window_.offset = offset;
+            refill_window_ = false;
+            error_.clear();
+            eof_ = false;
+            resume_bound_ = false;
+            parse_orchestrator_->reset_with_initial_state({});
+        }
+
+            template<class Plan, class Record>
+            void next_bound_window(size_t bytes, const Plan& plan, ThreadSafeDeque<Record>& output) {
+                using Parser = BoundChunkParser<Plan, Record>;
+                using Rows = std::vector<Record>;
+                next_bound_window(bytes,
+                    [&plan, &output](const CSVSourceWindow& window, const ParseFlagMap& flags,
+                        const WhitespaceMap& whitespace, const std::shared_ptr<parallel::IndexedTaskPool>& pool,
+                        const std::vector<speculative::SpeculativeParseChunk>& chunks)
+                        -> speculative::ParallelCSVParseResult {
+                        if (!chunks.empty()) {
+                            speculative::ParallelChunkParser<Parser, Rows, const Plan*> parser(
+                                flags, whitespace, pool, &plan);
+                            return parser.parse_chunks(chunks, output, window.exhausted);
+                        }
+                        Parser parser(flags, whitespace, &plan);
+                        Rows rows;
+                        const auto parsed = parser.parse_chunk(
+                            window.bytes, window.owner, rows, ParserChunkOptions({}, window.offset));
+                        if (window.exhausted) parser.end_feed();
+                        csv_append_rows(output, std::move(rows));
+                        speculative::ParallelCSVParseResult result;
+                        result.complete_prefix_length = window.exhausted
+                            ? window.bytes.size() : parsed.complete_prefix_length;
+                        result.ending_state = parsed.ending_state;
+                        return result;
+                    });
+            }
+#endif
+
+            virtual SpeculativeParseDiagnostics speculative_diagnostics() const noexcept {
+                return this->parse_orchestrator_
+                    ? this->parse_orchestrator_->diagnostics()
+                    : SpeculativeParseDiagnostics();
+            }
+
+            virtual size_t parse_worker_count() const noexcept {
+                return this->parse_orchestrator_
+                    ? this->parse_orchestrator_->worker_count()
+                    : 1;
+            }
+
+            virtual bool utf8_bom() const noexcept {
+                return this->parse_orchestrator_
+                    ? this->parse_orchestrator_->utf8_bom()
+                    : false;
+            }
+
+        protected:
+            /** @name Current Stream/File State */
+            ///@{
+            bool eof_ = false;
+            CSVError error_;
+
+            ResolvedFormat format;
+
+            /** The size of the incoming CSV */
+            size_t source_size_ = 0;
+            ///@}
+
+            std::unique_ptr<ICSVParseOrchestrator> parse_orchestrator_;
+
+            virtual csv::string_view get_csv_head(size_t budget) = 0;
+
+            void resolve_format_from_head(const CSVFormat& source_format) {
+            const auto head = this->get_csv_head(source_format.get_chunk_size());
+            if (error_) return;
+            // Setters reject empty candidates, but moving a format can leave its
+            // source vector empty. Validate that boundary before using resolved access.
+            if (source_format.possible_delimiters.empty()) {
+                fail_static(error_, CSVErrorCode::InvalidFormat, "At least one delimiter is required.");
+                return;
+            }
+
+            ResolvedFormat resolved;
+            resolved.format = source_format;
+
+            const bool infer_delimiter = source_format.guess_delim();
+            const bool infer_header = !source_format.header_explicitly_set_
+                && (infer_delimiter || !source_format.col_names_explicitly_set_);
+            const bool infer_n_cols = (source_format.get_header() < 0 && source_format.get_col_names().empty());
+
+            if (infer_delimiter || infer_header || infer_n_cols) {
+                // Delimiter scoring uses default quoting and no trimming. Custom
+                // dialects need a sample with the reader's actual parse flags.
+                const bool reuse = source_format.is_quoting_enabled() && source_format.quote_char == '"'
+                    && source_format.trim_chars.empty();
+                auto guess_result = guess_format(head, source_format.get_possible_delims(), error_,
+                    reuse ? &guessed_sample_ : nullptr);
+                if (error_) return;
+                if (infer_delimiter) {
+                    if (!resolved.format.try_delimiter(guess_result.delim, error_)) return;
+                }
+
+                if (infer_header) {
+                    // Inferred header should not clear user-provided column names.
+                    resolved.format.header = guess_result.header_row;
+                }
+
+                resolved.n_cols = guess_result.n_cols;
+            }
+
+            const char delimiter = resolved_delimiter(resolved.format);
+            if (resolved.format.no_quote) {
+                this->set_parse_flags(
+                    make_parse_flags(delimiter),
+                    delimiter,
+                    delimiter
+                );
+            }
+            else {
+                this->set_parse_flags(
+                    make_parse_flags(delimiter, resolved.format.quote_char),
+                    delimiter,
+                    resolved.format.quote_char
+                );
+            }
+
+            this->format = resolved;
+        }
+            void resolve_source_budget() noexcept {
+            auto& resolved = format.format;
+            if (uses_automatic_source_budget()) {
+                const size_t workers = parse_worker_count();
+                resolved._chunk_size = workers > CSV_CHUNK_SIZE_MAX / CSV_CHUNK_SIZE_DEFAULT
+                    ? CSV_CHUNK_SIZE_MAX : workers * CSV_CHUNK_SIZE_DEFAULT;
+            }
+        }
+            bool uses_automatic_source_budget() const noexcept { return !format.format.chunk_size_explicitly_set_; }
+
+            // Sources that combine the preview with the first data window can
+            // expose it separately for header parsing before fetching more bytes.
+            virtual bool load_header_preview(CSVSourceWindow&) { return false; }
+
+            virtual CSVSourceWindow load_window(CSVSourceWindow& remainder, size_t budget) = 0;
+            // A stream can reach its byte limit before its EOF flag is set.
+            virtual bool probe_source_eof() { return false; }
+
+        private:
+            template<class Parse>
+            bool read_window(size_t bytes, const Parse& parse, bool retain_completed);
+#if CSV_ENABLE_THREADS
+            void next_bound_window(size_t bytes, const ParseBoundWindow& parse) {
+            read_window(bytes, [&](const CSVSourceWindow& window, size_t budget) {
+                return parse_orchestrator_->parse_bound_window(window, budget, parse, error_);
+            }, false);
+        }
+#endif
+            bool prepare_window(size_t bytes) {
+            if (eof_ || error_) return false;
+            if (refill_window_) {
+                resident_bytes_ = {};
+                window_ = load_window(window_, bytes);
+                resident_bytes_ = window_.bytes;
+                resident_offset_ = window_.offset;
+                refill_window_ = false;
+            }
+            return !error_;
+        }
+            void consume_window(size_t consumed, bool refill) {
+            resume_bound_ = false;
+            window_.bytes.remove_prefix(consumed);
+            window_.offset += consumed;
+            if (window_.exhausted && (window_.bytes.empty() || refill)) {
+                eof_ = true;
+            }
+            refill_window_ = refill || window_.bytes.empty();
+        }
+            bool retry_incomplete_window(size_t budget, bool short_window, size_t consumed) {
+            if (eof_ || error_) return false;
+            // Retry from the record boundary after a preview, a retained
+            // suffix, or a skipped BOM or linefeed reduced the available space.
+            if (short_window || consumed != 0) return true;
+            if (probe_source_eof()) {
+                window_.exhausted = true;
+                refill_window_ = false;
+                return true;
+            }
+            if (!error_) fail(error_, CSVErrorCode::RowTooLarge, make_row_larger_than_chunk_message(budget));
+            return false;
+        }
+
+            // View of the entire backing allocation or mapping, owned by window_.
+            // Queued width errors and bound replay use it until the next physical read.
+            csv::string_view resident_bytes_;
+            size_t resident_offset_ = 0;
+            CSVSourceWindow window_;
+            RecordSample guessed_sample_;
+            bool refill_window_ = true;
+            bool resume_bound_ = false;
+        };
+        }
+    }
+}
+
+#if !defined(__EMSCRIPTEN__)
+namespace csv {
+    namespace internals {
+        namespace parser {
+        /** Parser for memory-mapped files.
+         *
+         *  @par Implementation
+         *  This class constructs moving windows over a file to avoid
+         *  creating massive memory maps which may require more RAM
+         *  than the user has available. It contains logic to automatically
+         *  re-align each memory map to the beginning of a CSV row.
+         *
+         *  @par Head buffer
+         *  The first window reuses the pre-read head buffer used for format
+         *  guessing. Subsequent windows map from the next unread record.
+         */
+        class MmapParser : public CSVParserDriverBase {
+        public:
+            MmapParser(
+                csv::string_view filename,
+                const CSVFormat& format,
+                const ColNamesPtr& col_names = nullptr
+            ) : CSVParserDriverBase(format, col_names) {
+            this->filename_ = std::string(filename);
+            auto head_and_size = get_csv_head_mmap(filename, error_, format.get_chunk_size());
+            if (error_) return;
+            this->head_ = std::move(head_and_size.first);
+            this->source_size_ = head_and_size.second;
+            this->resolve_format_from_head(format);
+            if (error_) return;
+
+            this->parse_orchestrator_ = make_csv_parse_orchestrator(
+                this->parse_flags_,
+                this->whitespace_flags(),
+                format,
+                this->source_size_,
+                col_names,
+                true
+            );
+            this->resolve_source_budget();
+        }
+
+            ~MmapParser();
+
+            csv::string_view get_csv_head(size_t) override {
+                // head_ was already populated in the constructor.
+                return this->head_;
+            }
+
+        private:
+            CSVSourceWindow load_window(CSVSourceWindow& remainder, size_t budget) override;
+            CSVSourceWindow map_window(size_t offset, size_t requested_size, CSVError& failure) const {
+            CSVSourceWindow window;
+            window.offset = offset;
+            const size_t remaining = source_size_ - offset;
+            const size_t length = std::min(remaining, requested_size);
+            window.exhausted = length == remaining || length == 0;
+            if (length == 0) return window;
+
+            std::error_code error;
+            auto mmap = mio::make_mmap_source(filename_, offset, length, error);
+            if (error) {
+                fail(failure, CSVErrorCode::MappingFailed,
+                    make_mmap_failure_message(filename_, offset, length));
+                failure.system = error;
+                return window;
+            }
+
+            auto owner = std::make_shared<mio::basic_mmap_source<char>>(std::move(mmap));
+            window.bytes = csv::string_view(owner->data(), owner->length());
+            window.owner = std::move(owner);
+            return window;
+        }
+
+            std::string filename_;
+            std::string head_;
+        };
+        }
+    }
+}
+#endif
+
+#ifdef CSV_HAS_CXX20
+#include <concepts>
+#endif
+
+#if CSV_ENABLE_THREADS
+#include <condition_variable>
+#include <thread>
+#endif
+
+namespace csv {
+    namespace internals {
+        /** Synchronous read scheduler used by no-thread builds and runtime opt-out.
+         *
+         *  It mirrors the threaded scheduler's tiny surface so CSVReader can keep
+         *  worker-launch and exception-transfer details out of its public facade
+         *  logic.
+         */
+        class SynchronousCSVReadScheduler {
+        public:
+            SynchronousCSVReadScheduler() noexcept = default;
+
+            explicit SynchronousCSVReadScheduler(bool enabled) noexcept {
+                (void)enabled;
+            }
+
+            void set_threading_enabled(bool enabled) noexcept {
+                (void)enabled;
+            }
+
+            void run(std::function<void()> task) {
+                task();
+            }
+
+            void run(
+                std::function<void()> task,
+                const std::function<void()>& before_async_run
+            ) {
+                (void)before_async_run;
+                this->run(std::move(task));
+            }
+
+            void join() noexcept {}
+            void shutdown() noexcept {}
+
+            bool wait_if_active(
+                const std::function<bool()>& is_waitable,
+                const std::function<void()>& wait
+            ) {
+                (void)is_waitable;
+                (void)wait;
+                return false;
+            }
+
+            void clear_exception() noexcept {}
+
+            std::exception_ptr take_exception() noexcept {
+                return nullptr;
+            }
+
+            void adopt_exception(std::exception_ptr eptr) noexcept {
+                (void)eptr;
+            }
+
+            void rethrow_exception_if_any() {}
+        };
+
+#if CSV_ENABLE_THREADS
+        /** Thread-backed scheduler selected when CSV_ENABLE_THREADS is available.
+         *
+         *  Starts one coordinator on the first asynchronous request and reuses
+         *  it for subsequent source windows. The reader serializes scheduling
+         *  operations. The coordinator shares task completion and exception
+         *  state with the reader through one mutex.
+         */
+        class ThreadedCSVReadScheduler {
+        public:
+            ThreadedCSVReadScheduler() noexcept = default;
+
+            ThreadedCSVReadScheduler(const ThreadedCSVReadScheduler&) = delete;
+            ThreadedCSVReadScheduler& operator=(const ThreadedCSVReadScheduler&) = delete;
+
+            ~ThreadedCSVReadScheduler() {
+                this->shutdown();
+            }
+
+            void run(
+                std::function<void()> task,
+                const std::function<void()>& before_async_run = std::function<void()>()
+            ) {
+                this->join();
+                this->clear_exception();
+
+                // Start the coordinator before the callback can mark a queue
+                // waitable. A failed thread launch leaves no work outstanding.
+                if (!this->worker_.joinable()) {
+                    this->worker_ = std::thread([this] { this->coordinate(); });
+                }
+                if (before_async_run) {
+                    before_async_run();
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock(this->mutex_);
+                    this->task_.swap(task);
+                    this->active_ = true;
+                }
+                this->condition_.notify_one();
+            }
+
+            void join() noexcept {
+                if (this->worker_.joinable()) {
+                    std::unique_lock<std::mutex> lock(this->mutex_);
+                    this->condition_.wait(lock, [this] { return !this->active_; });
+                }
+            }
+
+            void shutdown() noexcept {
+                this->join();
+                if (!this->worker_.joinable()) {
+                    return;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(this->mutex_);
+                    this->stopping_ = true;
+                }
+                this->condition_.notify_one();
+                this->worker_.join();
+                this->stopping_ = false;
+            }
+
+            bool wait_if_active(
+                const std::function<bool()>& is_waitable,
+                const std::function<void()>& wait
+            ) {
+                if (is_waitable()) {
+                    wait();
+                    return true;
+                }
+
+                return false;
+            }
+
+            void clear_exception() noexcept {
+                std::lock_guard<std::mutex> lock(this->mutex_);
+                this->exception_ = nullptr;
+            }
+
+            std::exception_ptr take_exception() noexcept {
+                std::lock_guard<std::mutex> lock(this->mutex_);
+                auto eptr = this->exception_;
+                this->exception_ = nullptr;
+                return eptr;
+            }
+
+            void adopt_exception(std::exception_ptr eptr) noexcept {
+                std::lock_guard<std::mutex> lock(this->mutex_);
+                this->exception_ = std::move(eptr);
+            }
+
+            void rethrow_exception_if_any() {
+#if CSV_EXCEPTIONS_ENABLED
+                if (auto eptr = this->take_exception()) {
+                    std::rethrow_exception(eptr);
+                }
+#endif
+            }
+
+        private:
+            std::thread worker_;
+            std::mutex mutex_;
+            std::condition_variable condition_;
+            std::function<void()> task_;
+            std::exception_ptr exception_ = nullptr;
+            bool active_ = false;
+            bool stopping_ = false;
+
+            void coordinate() noexcept {
+                std::unique_lock<std::mutex> lock(this->mutex_);
+                for (;;) {
+                    this->condition_.wait(lock, [this] {
+                        return this->active_ || this->stopping_;
+                    });
+                    if (this->stopping_) {
+                        return;
+                    }
+                    {
+                        std::function<void()> task;
+                        task.swap(this->task_);
+                        lock.unlock();
+                        this->run_now(task);
+                        // Release captures before making completion observable.
+                    }
+                    lock.lock();
+                    this->active_ = false;
+                    this->condition_.notify_one();
+                }
+            }
+
+            void run_now(const std::function<void()>& task) noexcept {
+                CSV_TRY {
+                    task();
+                }
+                CSV_CATCH((...), {
+                    this->adopt_exception(std::current_exception());
+                })
+            }
+        };
+
+        /** Runtime scheduler selector used by CSVReader.
+         *
+         *  Keeps runtime threading policy at the boundary without virtual
+         *  dispatch. The selected concrete scheduler is stored as a void* and
+         *  identified by comparing it to the owned threaded scheduler.
+         */
+        class CSVReadScheduler {
+        public:
+            explicit CSVReadScheduler(bool threading_enabled = true) noexcept {
+                this->select(threading_enabled);
+            }
+
+            CSVReadScheduler(const CSVReadScheduler&) = delete;
+            CSVReadScheduler& operator=(const CSVReadScheduler&) = delete;
+
+            ~CSVReadScheduler() = default;
+
+            void set_threading_enabled(bool enabled) noexcept {
+                if (enabled) {
+                    this->join();
+                }
+                else {
+                    this->shutdown();
+                }
+                auto eptr = this->take_exception();
+                this->select(enabled);
+                this->adopt_exception(std::move(eptr));
+            }
+
+            void run(
+                std::function<void()> task,
+                const std::function<void()>& before_async_run = std::function<void()>()
+            ) {
+                if (this->is_threaded()) {
+                    this->threaded_.run(std::move(task), before_async_run);
+                }
+                else {
+                    this->sync_.run(std::move(task));
+                }
+            }
+
+            bool wait_if_active(
+                const std::function<bool()>& is_waitable,
+                const std::function<void()>& wait
+            ) {
+                return this->is_threaded()
+                    && this->threaded_.wait_if_active(is_waitable, wait);
+            }
+
+            void join() noexcept {
+                if (this->is_threaded()) {
+                    this->threaded_.join();
+                }
+            }
+
+            void shutdown() noexcept {
+                this->threaded_.shutdown();
+            }
+
+            void clear_exception() noexcept {
+                if (this->is_threaded()) {
+                    this->threaded_.clear_exception();
+                }
+                else {
+                    this->sync_.clear_exception();
+                }
+            }
+
+            std::exception_ptr take_exception() noexcept {
+                return this->is_threaded()
+                    ? this->threaded_.take_exception()
+                    : this->sync_.take_exception();
+            }
+
+            void adopt_exception(std::exception_ptr eptr) noexcept {
+                if (this->is_threaded()) {
+                    this->threaded_.adopt_exception(std::move(eptr));
+                }
+                else {
+                    this->sync_.adopt_exception(std::move(eptr));
+                }
+            }
+
+            void rethrow_exception_if_any() {
+#if CSV_EXCEPTIONS_ENABLED
+                if (auto eptr = this->take_exception()) {
+                    std::rethrow_exception(eptr);
+                }
+#endif
+            }
+
+        private:
+            SynchronousCSVReadScheduler sync_;
+            ThreadedCSVReadScheduler threaded_;
+            void* scheduler_ = &sync_;
+
+            void select(bool threading_enabled) noexcept {
+                if (threading_enabled) {
+                    this->scheduler_ = &this->threaded_;
+                }
+                else {
+                    this->scheduler_ = &this->sync_;
+                }
+            }
+
+            bool is_threaded() const noexcept {
+                return this->scheduler_ == &this->threaded_;
+            }
+        };
+#else
+        using CSVReadScheduler = SynchronousCSVReadScheduler;
+#endif
+
+#ifdef CSV_HAS_CXX20
+        template<typename Scheduler>
+        concept CSVConcreteReadSchedulerLike = requires(
+            Scheduler scheduler,
+            std::function<void()> task,
+            std::function<void()> before_async_run,
+            std::function<bool()> is_waitable,
+            std::exception_ptr eptr
+        ) {
+            { scheduler.run(task) } -> std::same_as<void>;
+            { scheduler.run(task, before_async_run) } -> std::same_as<void>;
+            { scheduler.wait_if_active(is_waitable, before_async_run) } -> std::same_as<bool>;
+            { scheduler.join() } -> std::same_as<void>;
+            { scheduler.clear_exception() } -> std::same_as<void>;
+            { scheduler.take_exception() } -> std::same_as<std::exception_ptr>;
+            { scheduler.adopt_exception(eptr) } -> std::same_as<void>;
+            { scheduler.rethrow_exception_if_any() } -> std::same_as<void>;
+        };
+
+        template<typename Scheduler>
+        concept CSVReadSchedulerLike = CSVConcreteReadSchedulerLike<Scheduler>
+            && requires(Scheduler scheduler, bool enabled) {
+                { scheduler.set_threading_enabled(enabled) } -> std::same_as<void>;
+            };
+
+        static_assert(
+            CSVConcreteReadSchedulerLike<SynchronousCSVReadScheduler>,
+            "SynchronousCSVReadScheduler must satisfy the concrete read scheduler contract."
+        );
+#if CSV_ENABLE_THREADS
+        static_assert(
+            CSVConcreteReadSchedulerLike<ThreadedCSVReadScheduler>,
+            "ThreadedCSVReadScheduler must satisfy the concrete read scheduler contract."
+        );
+#endif
+        static_assert(
+            CSVReadSchedulerLike<CSVReadScheduler>,
+            "CSVReadScheduler must satisfy the reader-facing scheduler contract."
+        );
+#endif
+    }
+}
 
 namespace csv {
     namespace internals {
@@ -12102,11 +12961,10 @@ namespace csv {
                 bool enable_speculative_parallel = true,
                 bool source_size_known = true
             )
-                : serial_parser_(parse_flags, ws_flags, col_names)
+                : serial_parser_(parse_flags, ws_flags, col_names),
+                  parse_flags_(parse_flags), ws_flags_(ws_flags)
 #if CSV_ENABLE_THREADS
-                  , parse_flags_(parse_flags),
-                  ws_flags_(ws_flags),
-                  scanner_(parse_flags)
+                  , col_names_(col_names), scanner_(parse_flags)
 #endif
             {
 #if CSV_ENABLE_THREADS
@@ -12121,6 +12979,7 @@ namespace csv {
                     }
                 }
 
+                minimum_source_extent_ = source_size_known ? 0 : format.get_speculative_parallel_min_bytes();
                 this->worker_count_ = n_threads == 0 ? 1 : n_threads;
                 this->use_speculative_parallel_ = format.is_threading_enabled()
                     && enable_speculative_parallel
@@ -12129,17 +12988,7 @@ namespace csv {
                         source_size,
                         this->worker_count_
                     ));
-                if (this->use_speculative_parallel_) {
-                    this->speculative_parser_.reset(new speculative::ParallelCSVParser<EagerClassify>(
-                        this->parse_flags_,
-                        this->ws_flags_,
-                        this->worker_count_,
-                        col_names
-                    ));
-                }
 #else
-                (void)parse_flags;
-                (void)ws_flags;
                 (void)format;
                 (void)source_size;
                 (void)enable_speculative_parallel;
@@ -12157,204 +13006,247 @@ namespace csv {
 
             SpeculativeParseDiagnostics diagnostics() const noexcept override {
 #if CSV_ENABLE_THREADS
-                this->lock_speculative_diagnostics_();
-                const SpeculativeParseDiagnostics diagnostics = this->speculative_diagnostics_;
-                this->unlock_speculative_diagnostics_();
-                return diagnostics;
-#else
+                std::lock_guard<std::mutex> lock(diagnostics_mutex_);
+#endif
                 return this->speculative_diagnostics_;
-#endif
-            }
-
-            size_t read_window_size(size_t chunk_size) const noexcept override {
-#if CSV_ENABLE_THREADS
-                if (!this->use_speculative_parallel_ || this->worker_count_ <= 1) {
-                    return chunk_size;
-                }
-
-                const size_t max_size = (std::numeric_limits<size_t>::max)();
-                if (chunk_size > max_size / this->worker_count_) {
-                    return max_size;
-                }
-
-                return chunk_size * this->worker_count_;
-#else
-                return chunk_size;
-#endif
             }
 
             bool utf8_bom() const noexcept override {
                 return this->utf8_bom_;
             }
 
+            void set_output(RowCollection& output) override {
+#if CSV_ENABLE_THREADS
+                local_parser_.reset();
+#endif
+                serial_parser_.set_output(output);
+            }
+
+#if CSV_ENABLE_THREADS
+            void set_output(SingleThreadDeque<CSVRow>& output) override {
+                local_parser_.reset(new LocalParser(parse_flags_, ws_flags_, col_names_));
+                local_parser_->set_output(output);
+            }
+#endif
+
+            CSVRow pop_header() override {
+#if CSV_ENABLE_THREADS
+                if (local_parser_) return local_parser_->output().pop_front();
+#endif
+                return serial_parser_.output().pop_front();
+            }
+
             void reset_with_initial_state(ParserDFAState state) noexcept override {
-                this->serial_parser_.reset_with_initial_state(state);
+                pending_linefeed_ = false;
+#if CSV_ENABLE_THREADS
+                if (local_parser_) local_parser_->reset_with_initial_state(state);
+#endif
+                serial_parser_.reset_with_initial_state(state);
             }
 
             ParserDFAState ending_state() const noexcept override {
-                return this->serial_parser_.ending_state();
+#if CSV_ENABLE_THREADS
+                if (local_parser_) return local_parser_->ending_state();
+#endif
+                return serial_parser_.ending_state();
             }
 
             CSVParseWindowResult parse_window(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                size_t base_offset,
-                size_t serial_chunk_size,
-                bool source_exhausted,
-                RowCollection& output, CSVError& error
+                const CSVSourceWindow& window, size_t budget, CSVError& error
             ) override {
-                // BOM handling is a source-window concern: detect it once on the
-                // first window, reject unsupported encodings before any parser
-                // (serial or speculative) sees the bytes, and hand parsers a
-                // BOM-free view. Source adapters speak in original source-byte
-                // offsets, so the skipped bytes are added back to the completed
-                // prefix. That also keeps a re-read of the first window (e.g. an
-                // mmap head that completed no row, issue #337) from starting at
-                // the BOM again.
-                //
-                // Both adapters' first windows include the pre-read head buffer
-                // (up to 500KB); streams may append more bytes before parsing.
-                // A first window too short to classify a BOM therefore occurs
-                // only at end of input.
-                size_t bom_skip = 0;
-                if (!this->bom_scanned_) {
-                    bom_skip = get_bom_skip(chunk, this->utf8_bom_, error);
-                    if (error) return {};
-                    this->bom_scanned_ = true;
-                }
-
-                CSVParseWindowResult result = this->dispatch_window(
-                    chunk.substr(bom_skip),
-                    std::move(owner),
-                    base_offset + bom_skip,
-                    serial_chunk_size,
-                    source_exhausted,
-                    output
-                );
-                result.complete_prefix_length += bom_skip;
-                result.skipped_prefix_length = bom_skip;
-                return result;
-            }
-
-        private:
+                const size_t skip = scan_window_prefix(window.bytes, error);
+                if (error) return {};
 #if CSV_ENABLE_THREADS
-            void lock_speculative_diagnostics_() const noexcept {
-                while (this->speculative_diagnostics_lock_.test_and_set(std::memory_order_acquire)) {}
-            }
-
-            void unlock_speculative_diagnostics_() const noexcept {
-                this->speculative_diagnostics_lock_.clear(std::memory_order_release);
-            }
-#endif
-
-            CSVParseWindowResult dispatch_window(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                size_t base_offset,
-                size_t serial_chunk_size,
-                bool source_exhausted,
-                RowCollection& output
-            ) {
-#if CSV_ENABLE_THREADS
-                if (this->use_speculative_parallel_
-                    && this->worker_count_ > 1
-                    && serial_chunk_size > 0
-                    && chunk.size() > serial_chunk_size) {
-                    return this->parse_speculative_window(
-                        chunk,
-                        std::move(owner),
-                        base_offset,
-                        serial_chunk_size,
-                        source_exhausted,
-                        output
-                    );
+                const auto chunk = window.bytes.substr(skip);
+                const size_t base_offset = window.offset + skip;
+                const size_t slice = speculative_slice_size(window, budget);
+                if (chunk.size() > slice) {
+                    if (!speculative_parser_) {
+                        speculative_parser_.reset(new speculative::ParallelCSVParser<EagerClassify>(
+                            parse_flags_, ws_flags_, task_pool(), col_names_));
+                    }
+                    const auto consumed = parse_speculative_window(*speculative_parser_, chunk,
+                        window.owner, base_offset, slice, window.exhausted, serial_parser_.output());
+                    return window_result(consumed, skip);
                 }
 #else
-                (void)serial_chunk_size;
+                (void)budget;
 #endif
-
-                return this->parse_serial_window(
-                    chunk,
-                    std::move(owner),
-                    base_offset,
-                    source_exhausted,
-                    output
-                );
+                return parse_rows(window, skip, 0);
             }
 
-            CSVParseWindowResult parse_serial_window(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                size_t base_offset,
-                bool source_exhausted,
-                RowCollection& output
-            ) {
-                CSVParseWindowResult result;
-                const ParserChunkResult parse_result = this->serial_parser_.parse_chunk(
-                    chunk,
-                    std::move(owner),
-                    output,
-                    base_offset
-                );
-                result.complete_prefix_length = parse_result.complete_prefix_length;
-                if (source_exhausted) {
-                    this->serial_parser_.end_feed();
+            CSVParseWindowResult parse_header(const CSVSourceWindow& window, size_t limit,
+                CSVError& error) override {
+                const size_t skip = scan_window_prefix(window.bytes, error);
+                if (error || limit == 0) return window_result(0, skip);
+                return parse_rows(window, skip, limit);
+            }
+
+            CSVParseWindowResult parse_bound(const CSVSourceWindow& window,
+                BoundRowSink& sink, bool resume, CSVError& error) override {
+                if (resume) {
+                    if (sink.views) bound_scanner_->output_policy().resume_views(window.owner);
+                    const auto result = bound_scanner_->resume_prefix(sink, window.exhausted);
+                    note_linefeed(result, window.bytes.size());
+                    return window_result(result.complete_prefix_length, 0);
                 }
-                return result;
+                if (!bound_scanner_) bound_scanner_.reset(new BoundScanner(parse_flags_, ws_flags_));
+#if CSV_EXCEPTIONS_ENABLED
+                const bool checked_bom = bom_scanned_;
+                const bool pending_linefeed = pending_linefeed_;
+#endif
+                const size_t skip = scan_window_prefix(window.bytes, error);
+                if (error) return {};
+                const auto chunk = window.bytes.substr(skip);
+                CSV_TRY {
+                    const auto result = bound_scanner_->parse_prefix(chunk,
+                        sink.views ? window.owner : std::shared_ptr<void>{}, sink,
+                        ParserChunkOptions({}, window.offset + skip), 1, window.exhausted);
+                    note_linefeed(result, chunk.size());
+                    return window_result(result.complete_prefix_length, skip);
+                }
+                CSV_CATCH((...), {
+                    // The driver did not advance past the BOM or split CRLF.
+                    bom_scanned_ = checked_bom;
+                    pending_linefeed_ = pending_linefeed;
+                    throw;
+                })
             }
 
 #if CSV_ENABLE_THREADS
-            CSVParseWindowResult parse_speculative_window(
-                csv::string_view chunk,
-                std::shared_ptr<void> owner,
-                size_t base_offset,
-                size_t serial_chunk_size,
-                bool source_exhausted,
-                RowCollection& output
-            ) {
+            CSVParseWindowResult parse_bound_window(const CSVSourceWindow& window, size_t budget,
+                const ParseBoundWindow& parse, CSVError& error) override {
+                const size_t skip = scan_window_prefix(window.bytes, error);
+                if (error) return {};
+                auto input = window;
+                input.bytes.remove_prefix(skip);
+                input.offset += skip;
+                const size_t slice = speculative_slice_size(window, budget);
+                if (input.bytes.size() > slice) {
+                    const auto chunks = speculative::make_speculative_parse_chunks(
+                        input.bytes, input.owner, slice, scanner_, input.offset);
+                    const auto result = parse(input, parse_flags_, ws_flags_, task_pool(), chunks);
+                    return window_result(finish_speculative_window(result, input.bytes.size()), skip);
+                }
+                const auto result = parse(input, parse_flags_, ws_flags_, {}, {});
+                return window_result(finish_speculative_window(result, input.bytes.size()), skip);
+            }
+#endif
+        private:
+            CSVParseWindowResult parse_rows(const CSVSourceWindow& window, size_t skip, size_t limit) {
+#if CSV_ENABLE_THREADS
+                if (local_parser_) return parse_rows(*local_parser_, window, skip, limit);
+#endif
+                return parse_rows(serial_parser_, window, skip, limit);
+            }
+
+            template<class Parser>
+            CSVParseWindowResult parse_rows(Parser& parser, const CSVSourceWindow& window,
+                size_t skip, size_t limit) {
+                const auto chunk = window.bytes.substr(skip);
+                const auto offset = window.offset + skip;
+                const auto result = limit
+                    ? parser.parse_prefix(chunk, window.owner, parser.output(),
+                        ParserChunkOptions({}, offset), limit, window.exhausted)
+                    : parser.parse_chunk(chunk, window.owner, parser.output(), offset);
+                note_linefeed(result, chunk.size());
+                size_t consumed = result.complete_prefix_length;
+                if (!limit && window.exhausted) {
+                    parser.end_feed();
+                    consumed = chunk.size();
+                }
+                // Published rows retain their data independently.
+                parser.release_chunk();
+                return window_result(consumed, skip);
+            }
+
+            // Source offsets include the BOM and the LF of a CRLF split
+            // across windows. Neither byte sequence belongs to a record.
+            size_t scan_window_prefix(csv::string_view chunk, CSVError& error) {
+                if (!bom_scanned_) {
+                    const size_t skip = get_bom_skip(chunk, utf8_bom_, error);
+                    bom_scanned_ = !error;
+                    return skip;
+                }
+                if (!pending_linefeed_ || chunk.empty()) return 0;
+                pending_linefeed_ = false;
+                return parse_flags_[chunk.front() + CHAR_OFFSET] == ParseFlags::NEWLINE ? 1 : 0;
+            }
+
+            static CSVParseWindowResult window_result(size_t consumed, size_t skipped) noexcept {
                 CSVParseWindowResult result;
-                auto chunks = speculative::make_speculative_parse_chunks(
-                    chunk,
-                    owner,
-                    serial_chunk_size,
-                    this->scanner_,
-                    base_offset
-                );
-
-                const speculative::ParallelCSVParseResult parse_result = this->speculative_parser_->parse_chunks(
-                    chunks,
-                    output,
-                    source_exhausted
-                );
-
-                result.complete_prefix_length = parse_result.complete_prefix_length;
-                this->lock_speculative_diagnostics_();
-                this->speculative_diagnostics_.merge(parse_result.diagnostics);
-                this->unlock_speculative_diagnostics_();
+                result.complete_prefix_length = consumed + skipped;
+                result.skipped_prefix_length = skipped;
                 return result;
+            }
+
+            void note_linefeed(const ParserChunkResult& result, size_t chunk_size) noexcept {
+                if (result.complete_prefix_length == chunk_size && result.ending_state.pending_linefeed) {
+                    reset_with_initial_state({});
+                    pending_linefeed_ = true;
+                }
+            }
+
+#if CSV_ENABLE_THREADS
+            const std::shared_ptr<parallel::IndexedTaskPool>& task_pool() {
+                if (!task_pool_) {
+                    task_pool_ = std::make_shared<parallel::IndexedTaskPool>(worker_count_);
+                }
+                return task_pool_;
+            }
+
+            size_t speculative_slice_size(const CSVSourceWindow& window, size_t budget) const noexcept {
+                // For seekless input the highest offset read so far is the
+                // lower bound on its size.
+                if (!use_speculative_parallel_ || window.offset + window.bytes.size() < minimum_source_extent_) {
+                    return window.bytes.size();
+                }
+                // A short request may reuse a larger preview or retained tail.
+                const size_t window_size = std::max(budget, window.bytes.size());
+                return window_size / worker_count_ + (window_size % worker_count_ != 0);
+            }
+
+            template<typename Parser, typename Output>
+            size_t parse_speculative_window(Parser& parser, csv::string_view chunk,
+                const std::shared_ptr<void>& owner, size_t base_offset, size_t slice_size,
+                bool source_exhausted, Output& output) {
+                const auto chunks = speculative::make_speculative_parse_chunks(
+                    chunk, owner, slice_size, scanner_, base_offset);
+                const auto result = parser.parse_chunks(chunks, output, source_exhausted);
+                return finish_speculative_window(result, chunk.size());
+            }
+
+            size_t finish_speculative_window(const speculative::ParallelCSVParseResult& result, size_t chunk_size) {
+                // The consumer may inspect diagnostics after the first batch is published.
+                std::lock_guard<std::mutex> lock(diagnostics_mutex_);
+                speculative_diagnostics_.merge(result.diagnostics);
+                note_linefeed(ParserChunkResult({}, result.ending_state, result.complete_prefix_length), chunk_size);
+                return result.complete_prefix_length;
             }
 #endif
 
-            CSVParserCore<
-                RowCollection,
-                PermissiveParsePolicy,
-                CSVRowFieldPolicy<EagerClassify>,
-                CSVRowRowPolicy> serial_parser_;
-            SpeculativeParseDiagnostics speculative_diagnostics_;
+            CSVParserCore<RowCollection, EagerClassify> serial_parser_;
 #if CSV_ENABLE_THREADS
-            /** Keeps cumulative diagnostics coherent while a parser window is merged. */
-            mutable std::atomic_flag speculative_diagnostics_lock_ = ATOMIC_FLAG_INIT;
+            using LocalParser = CSVParserCore<SingleThreadDeque<CSVRow>, EagerClassify>;
+            std::unique_ptr<LocalParser> local_parser_;
+            mutable std::mutex diagnostics_mutex_;
 #endif
+            SpeculativeParseDiagnostics speculative_diagnostics_;
 
             /** Whether the first source window has been checked for a Unicode BOM. */
             bool bom_scanned_ = false;
             bool utf8_bom_ = false;
-#if CSV_ENABLE_THREADS
+            bool pending_linefeed_ = false;
             ParseFlagMap parse_flags_;
             WhitespaceMap ws_flags_;
+            std::unique_ptr<BoundScanner> bound_scanner_;
+#if CSV_ENABLE_THREADS
+            ColNamesPtr col_names_;
             speculative::SpeculativeScanner scanner_;
             bool use_speculative_parallel_ = false;
             size_t worker_count_ = 1;
+            size_t minimum_source_extent_ = 0;
+            std::shared_ptr<parallel::IndexedTaskPool> task_pool_;
             std::unique_ptr<speculative::ParallelCSVParser<EagerClassify>> speculative_parser_;
 #endif
         };
@@ -12397,29 +13289,21 @@ namespace csv {
 namespace csv {
     namespace internals {
         namespace parser {
-        constexpr size_t CSV_STREAM_WINDOW_SIZE_MAX = 256 * 1024 * 1024;
-
         /** A class for parsing CSV data from any std::istream, including
          *  non-seekable sources such as pipes and decompression filters.
          *
          *  @par Chunk boundary handling
-         *  parse() returns the byte offset of the start of the last incomplete
-         *  row in the current chunk (the "remainder"). Rather than seeking back
-         *  to re-read those bytes (which requires a seekable stream), they are
-         *  saved in `leftover_` and prepended to the next chunk. This is
-         *  semantically identical to the old seek-back approach but works on
-         *  any istream and avoids the syscall overhead of seekg().
+         *  The unconsumed tail of each window is moved to the front before
+         *  reading more bytes. Retaining it preserves incomplete records.
          *
          *  @par Format resolution
          *  The constructor reads a head buffer from the stream via get_csv_head()
          *  and passes it to resolve_format_from_head(), which infers the delimiter
-         *  and header row when not explicitly set. The head bytes are stored in
-         *  `leftover_` so the first next() call re-parses them without re-reading.
+         *  and header row when not explicitly set. The first data window
+         *  carries forward any unread bytes from the preview.
          */
         template<typename TStream>
         class StreamParser : public CSVParserDriverBase {
-            using RowCollection = ThreadSafeDeque<CSVRow>;
-
         public:
             StreamParser(
                 TStream& source,
@@ -12433,11 +13317,12 @@ namespace csv {
                     this->parse_flags_,
                     this->whitespace_flags(),
                     this->format.format,
-                    0,
+                    head_.bytes.size(),
                     col_names,
                     true,
-                    false
+                    head_.exhausted
                 );
+                this->resolve_source_budget();
             }
 
             StreamParser(
@@ -12459,80 +13344,14 @@ namespace csv {
 
             ~StreamParser() {}
 
-            std::string& get_csv_head() override {
-                leftover_ = get_csv_head_stream(this->source_, this->error_);
-                return this->leftover_;
-            }
-
-            void next(size_t bytes = CSV_CHUNK_SIZE_DEFAULT) override {
-                if (this->eof() || this->error_) return;
-
-                auto chunk_owner = std::make_shared<std::string>();
-                auto& chunk = *chunk_owner;
-
-                // Prepend leftover bytes from the previous chunk's incomplete
-                // trailing row, then read enough bytes to fill the orchestrator
-                // window. The window grows to chunk_size * worker_count only
-                // when speculative parsing is active.
-                chunk = std::move(leftover_);
-                const size_t requested_window_size = this->parse_orchestrator_->read_window_size(bytes);
-                const size_t stream_window_cap = bytes > CSV_STREAM_WINDOW_SIZE_MAX
-                    ? bytes
-                    : CSV_STREAM_WINDOW_SIZE_MAX;
-                const size_t window_size = std::min(requested_window_size, stream_window_cap);
-                const size_t read_size = chunk.size() < window_size
-                    ? window_size - chunk.size()
-                    : bytes;
-                std::unique_ptr<char[]> buf(new char[read_size]);
-#if !CSV_EXCEPTIONS_ENABLED
-                if (source_.exceptions() != std::ios::goodbit) {
-                    fail_static(this->error_, CSVErrorCode::InvalidArgument,
-                        "Explicit CSV reads require a non-throwing stream exception mask.");
-                    return;
-                }
-#endif
-                CSV_TRY {
-                    source_.read(buf.get(), static_cast<std::streamsize>(read_size));
-                }
-                CSV_CATCH((const std::ios_base::failure&), {
-                    if (!source_.eof() || source_.bad()) {
-                        fail_static(this->error_, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
-                        return;
-                    }
-                })
-
-                const size_t n = static_cast<size_t>(source_.gcount());
-
-                if (n > 0) chunk.append(buf.get(), n);
-
-                // Check for real I/O errors only (bad bit indicates unrecoverable error).
-                // failbit alone is not fatal - it's set on EOF or when requesting bytes
-                // beyond available data, which is normal behavior for stringstreams.
-                if (source_.bad() || (source_.fail() && !source_.eof())) {
-                    fail_static(this->error_, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
-                    return;
-                }
-
-                const bool source_exhausted = source_.eof() || chunk.empty();
-                const CSVParseWindowResult result = this->parse_orchestrator_->parse_window(
-                    chunk,
-                    chunk_owner,
-                    this->stream_pos_,
-                    bytes,
-                    source_exhausted,
-                    this->output(), this->error_
-                );
-                if (this->error_) return;
-
-                if (source_exhausted) {
-                    this->eof_ = true;
-                }
-                else {
-                    // Save the tail bytes that begin an incomplete row so they
-                    // are prepended to the next chunk (see class-level comment).
-                    leftover_ = chunk.substr(result.complete_prefix_length);
-                    this->stream_pos_ += result.complete_prefix_length;
-                }
+            csv::string_view get_csv_head(size_t budget) override {
+                head_.capacity = std::min(budget, CSV_HEAD_PREVIEW_SIZE);
+                head_.owner = allocate_input_buffer(head_.capacity);
+                auto* bytes = static_cast<char*>(head_.owner.get());
+                const size_t size = read_stream_bytes(source_, bytes, head_.capacity, this->error_);
+                head_.bytes = csv::string_view(bytes, size);
+                head_.exhausted = source_.eof();
+                return head_.bytes;
             }
 
             void reset_with_initial_state(ParserDFAState state) noexcept {
@@ -12555,11 +13374,109 @@ namespace csv {
             }
 
         private:
-            // Bytes from the previous chunk that form the start of an incomplete
-            // row, plus the initial head buffer on the first call.
-            std::string leftover_;
-            size_t stream_pos_ = 0;
+            bool load_header_preview(CSVSourceWindow& window) override {
+                if (head_.bytes.empty()) return false;
+                window = std::move(head_);
+                head_ = {};
+                return true;
+            }
 
+            size_t stream_window_size(size_t budget, size_t offset, size_t tail_size) const noexcept {
+                const size_t full_size = std::max(budget, tail_size);
+                const size_t threshold = this->format.format.get_speculative_parallel_min_bytes();
+                if (budget <= CSV_CHUNK_SIZE_DEFAULT || !this->uses_automatic_source_budget()
+                    || offset >= threshold || tail_size >= threshold - offset) {
+                    return full_size;
+                }
+
+                // Keep demand small on a live stream. When an unfinished record fills
+                // the window, grow until it completes or reaches the total budget.
+                if (tail_size < CSV_CHUNK_SIZE_DEFAULT) return CSV_CHUNK_SIZE_DEFAULT;
+                return tail_size + std::min(full_size - tail_size, tail_size);
+            }
+
+            CSVSourceWindow load_window(CSVSourceWindow& remainder, size_t budget) override {
+                if (head_.owner) {
+                    remainder = std::move(head_);
+                    head_ = {};
+                }
+                if (source_.eof()) {
+                    if (source_.bad()) {
+                        fail_static(this->error_, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
+                    }
+                    remainder.exhausted = true;
+                    return remainder;
+                }
+                CSVSourceWindow window;
+                window.offset = remainder.offset;
+                const size_t tail_size = remainder.bytes.size();
+                const size_t window_size = stream_window_size(budget, window.offset, tail_size);
+                if (window_size < budget) window.staged_budget = window_size;
+                if (remainder.owner.use_count() == 1 && remainder.capacity >= window_size) {
+                    window.owner = remainder.owner;
+                    window.capacity = remainder.capacity;
+                    auto* data = static_cast<char*>(window.owner.get());
+                    if (tail_size != 0 && remainder.bytes.data() != data) {
+                        std::memmove(data, remainder.bytes.data(), tail_size);
+                    }
+                }
+                else {
+                    // Published CSVRows may keep their input storage. Preserve
+                    // their views and carry only the unfinished record forward.
+                    window.owner = allocate_input_buffer(window_size);
+                    window.capacity = window_size;
+                    if (tail_size != 0) {
+                        std::memcpy(window.owner.get(), remainder.bytes.data(), tail_size);
+                    }
+                }
+
+                auto* data = static_cast<char*>(window.owner.get());
+                // Keep the carried tail valid if the stream throws before
+                // the new window can be returned to the driver.
+                window.bytes = csv::string_view(data, tail_size);
+                remainder = window;
+                size_t size = tail_size;
+                while (size < window_size) {
+                    const auto request = static_cast<size_t>(std::min<uintmax_t>(window_size - size,
+                        (std::numeric_limits<std::streamsize>::max)()));
+                    const size_t received = read_stream_bytes(source_, data + size, request, this->error_);
+                    size += received;
+                    if (received < request) break;
+                }
+                if (source_.bad()) {
+                    fail_static(this->error_, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
+                }
+                window.exhausted = source_.eof() || size == 0;
+                window.bytes = csv::string_view(data, size);
+                return window;
+            }
+
+            bool probe_source_eof() override {
+                // Probe only after the parser finds no complete record in a
+                // full window. A live stream may wait for the next byte here.
+                CSV_TRY {
+                    source_.peek();
+                }
+                CSV_CATCH((const std::ios_base::failure&), {
+                    if (!source_.eof() || source_.bad()) {
+                        fail_static(this->error_, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
+                        return false;
+                    }
+                })
+
+                if (source_.bad() || (source_.fail() && !source_.eof())) {
+                    fail_static(this->error_, CSVErrorCode::ReadFailed, ERROR_STREAM_READ_FAILURE);
+                    return false;
+                }
+
+                return source_.eof();
+            }
+
+            static std::shared_ptr<void> allocate_input_buffer(size_t size) {
+                return std::shared_ptr<void>(new char[size], std::default_delete<char[]>());
+            }
+
+            CSVSourceWindow head_;
             TStream& source_;
         };
         }
@@ -12591,10 +13508,15 @@ namespace csv {
      *  @endcode
      */
     class CSVReader {
+        template<class Record>
+        using CanCollectRecord = std::integral_constant<bool,
+            std::is_default_constructible<Record>::value &&
+            (std::is_move_constructible<Record>::value || std::is_copy_constructible<Record>::value)>;
+
     public:
         /**
          * An input iterator capable of handling large files.
-         * @note Created by CSVReader::begin() and CSVReader::end().
+         * @note Created by CSVReader::begin() and CSVReader::end(), and by rows().
          *
          * @par Iterating over a file
          * @snippet tests/test_csv_iterator.cpp CSVReader Iterator 1
@@ -12609,59 +13531,84 @@ namespace csv {
          *       for the full rationale.
          */
 #if CSV_EXCEPTIONS_ENABLED
-        class iterator {
+        template<class T>
+        class row_iterator {
         public:
-            #ifndef DOXYGEN_SHOULD_SKIP_THIS
-            using value_type = CSVRow;
+#ifndef DOXYGEN_SHOULD_SKIP_THIS
+            using value_type = T;
             using difference_type = std::ptrdiff_t;
-            using pointer = CSVRow * ;
-            using reference = CSVRow & ;
+            using pointer = T*;
+            using reference = T&;
             using iterator_category = std::input_iterator_tag;
-            #endif
+#endif
 
-            iterator() = default;
-            iterator(CSVReader* reader) : daddy(reader) {}
-            iterator(CSVReader* _daddy, CSVRow&& _row) :
-        daddy(_daddy) {
-        row = std::move(_row);
-    }
+            row_iterator() = default;
+            row_iterator(CSVReader* reader) : reader_(reader) {}
+            row_iterator(CSVReader* reader, T&& row)
+                : reader_(reader), row_(std::move_if_noexcept(row)) {}
 
-            /** Access the CSVRow held by the iterator */
-            CONSTEXPR_14 reference operator*() { return this->row; }
-            CONSTEXPR_14 reference operator*() const { return const_cast<reference>(this->row); }
+            /** Access the cached row. Advancing the iterator invalidates the reference. */
+            CONSTEXPR_14 reference operator*() { return row_; }
+            CONSTEXPR_14 reference operator*() const { return row_; }
+            CSV_FORCE_INLINE pointer operator->() { return std::addressof(row_); }
+            CSV_FORCE_INLINE pointer operator->() const { return std::addressof(row_); }
 
-            /** Return a pointer to the CSVRow the iterator has stopped at */
-            CONSTEXPR_14 pointer operator->() { return &(this->row); }
-            CONSTEXPR_14 pointer operator->() const { return const_cast<pointer>(&(this->row)); }
-
-            iterator& operator++() {
-        if (!daddy->read_row(this->row)) {
-            this->daddy = nullptr; // this == end()
-        }
-
-        return *this;
-    }   /**< Pre-increment iterator */
-            iterator operator++(int) {
-        auto temp = *this;
-        if (!daddy->read_row(this->row)) {
-            this->daddy = nullptr; // this == end()
-        }
-
-        return temp;
-    } /**< Post-increment iterator */
-
-            /** Returns true if iterators were constructed from the same CSVReader
-             *  and point to the same row
-             */
-            CONSTEXPR bool operator==(const iterator& other) const noexcept {
-                return (this->daddy == other.daddy) && (this->i == other.i);
+            /** Advance to the next row, fetching it from the reader as needed. */
+            CSV_FORCE_INLINE row_iterator& operator++() {
+                if (!reader_->read_row(row_))
+                    reader_ = nullptr;
+                return *this;
             }
 
-            CONSTEXPR bool operator!=(const iterator& other) const noexcept { return !operator==(other); }
+            /** Advance while returning a copy of the iterator and its previous row.
+             *  A previous row's borrowed text remains valid through this advance.
+             */
+            row_iterator operator++(int) {
+                auto previous = *this;
+                if (internals::supports_record_read<T>() && reader_->record_views_) {
+                    auto& retain = reader_->record_views_->retain_previous;
+                    struct ResetRetention {
+                        bool& retain;
+                        ~ResetRetention() { retain = false; }
+                    } reset{retain};
+                    retain = true;
+                    ++*this;
+                } else {
+                    ++*this;
+                }
+                return previous;
+            }
+
+            CONSTEXPR bool operator==(const row_iterator& other) const noexcept {
+                return reader_ == other.reader_;
+            }
+
+            CONSTEXPR bool operator!=(const row_iterator& other) const noexcept { return !operator==(other); }
         private:
-            CSVReader * daddy = nullptr;  // Pointer to parent
-            CSVRow row;                   // Current row
-            size_t i = 0;               // Index of current row
+            CSVReader* reader_ = nullptr;
+            mutable T row_{};
+        };
+
+        using iterator = row_iterator<CSVRow>;
+
+        /** Single-pass range borrowing a reader and consuming its rows. */
+        template<class T>
+        class row_range {
+        public:
+            explicit row_range(CSVReader& reader) noexcept : reader_(&reader) {}
+
+            row_iterator<T> begin() const {
+                row_iterator<T> first(reader_);
+                ++first;
+                return first;
+            }
+
+            row_iterator<T> end() const noexcept(std::is_nothrow_default_constructible<T>::value) {
+                return {};
+            }
+
+        private:
+            CSVReader* reader_;
         };
 #endif
 
@@ -12709,7 +13656,18 @@ namespace csv {
 
         static std::unique_ptr<CSVReader> try_open(
             std::unique_ptr<std::istream> source, CSVError& error,
-            const CSVFormat& format = CSVFormat::guess_csv());
+            const CSVFormat& format = CSVFormat::guess_csv()) {
+        error.clear();
+        if (!source) {
+            internals::fail_static(error, CSVErrorCode::InvalidArgument, internals::ERROR_READER_NULL_STREAM);
+            return nullptr;
+        }
+        std::unique_ptr<CSVReader> reader(new CSVReader(format, initialize_tag{}));
+        reader->owned_stream = std::move(source);
+        reader->init_from_stream(*reader->owned_stream, format);
+        error = reader->error_;
+        return error ? nullptr : std::move(reader);
+    }
 
 #ifdef CSV_HAS_STD_EXPECTED
         template<typename Source>
@@ -12779,7 +13737,7 @@ namespace csv {
          */
         CSVReader(CSVReader&& other) noexcept :
             read_scheduler_(other._format.is_threading_enabled()) {
-            other.read_scheduler_.join();
+            other.read_scheduler_.shutdown();
             this->move_state_from(other);
         }
 
@@ -12793,7 +13751,7 @@ namespace csv {
             }
 
             this->read_scheduler_.join();
-            other.read_scheduler_.join();
+            other.read_scheduler_.shutdown();
             this->move_state_from(other);
 
             return *this;
@@ -12815,8 +13773,10 @@ namespace csv {
          * @note This permanently consumes rows from the stream.
          *
          * @par Performance Notes
-         * - Reads chunks of data that are `csv::internals::CSV_CHUNK_SIZE_DEFAULT`
-         *   bytes large at a time by default.
+         * - Automatic CSVRow reads normally request 5,000,000 bytes per worker
+         *   and can use 10,000,000 per worker for a long record or to read
+         *   an entire file in a single window.
+         *   Setting `CSVFormat::chunk_size()` fixes the total window size.
          * - For field-access performance details, read the documentation for
          *   `CSVRow` and `CSVField`.
          *
@@ -12836,12 +13796,14 @@ namespace csv {
          */
         bool try_read_row(CSVRow& row, CSVError& error) {
         error.clear();
+        if (active_plan_) finish_bound_read();
         while (this->check_for_rows()) {
-            if (this->records->empty())
-                continue;
-                
-            if (this->accept_row(this->records->pop_front(), &row, nullptr))
+            CSVRow candidate = records->pop();
+            if (accept_ordinary_row(candidate)) {
+                row = std::move(candidate);
+                ++_n_rows;
                 return true;
+            }
         }
 
         error = error_;
@@ -12874,6 +13836,7 @@ namespace csv {
          */
         bool try_has_next_row(CSVError& error) {
         error.clear();
+        if (active_plan_) finish_bound_read();
         while (this->check_for_rows()) {
             CSVRow candidate;
             if (!this->records->try_copy_front(candidate)) {
@@ -12890,15 +13853,102 @@ namespace csv {
             }
 
             // Keep this lookahead loop separate from try_read_row(): only callers
-            // requesting a peek should pay for the locked front-row copy. Under
-            // CSVReader's single-consumer contract, the copied front remains the
-            // queue front until this discard.
-            this->records->pop_front();
+            // requesting a peek should pay for a front-row copy. Under the
+            // single-consumer contract, the copied front remains first until
+            // this discard, including when it belongs to a detached batch.
+            records->pop();
+            ++physical_record_;
         }
 
         error = error_;
         return false;
     }
+
+        /** Bind destinations in order, or select source positions and names with column().
+         *  Named bindings use the resolved header, including its case policy. Physical
+         *  indices are zero-based. The destinations must outlive reads into the binding.
+         */
+        template<class... Args>
+        internals::binding_for<Args...> try_bind_columns(CSVError& error, Args&&... args) const {
+            internals::binding_for<Args...> result;
+            result.configure(col_names, error, std::forward<Args>(args)...);
+            return result;
+        }
+
+#if CSV_EXCEPTIONS_ENABLED
+        template<class... Args>
+        internals::binding_for<Args...> bind_columns(Args&&... args) const {
+            CSVError error;
+            auto result = try_bind_columns(error, std::forward<Args>(args)...);
+            internals::throw_error(error);
+            return result;
+        }
+#endif
+
+#ifdef CSV_HAS_REFLECTION
+        /** Bind public data members by name, applying any member-specific header overrides. */
+        template<class Record, class... Renames>
+        auto try_bind_record(CSVError& error, Record& record, const Renames&... renames) const {
+            return internals::bind_reflected_columns(*this, error, record, renames...);
+        }
+#if CSV_EXCEPTIONS_ENABLED
+        template<class Record, class... Renames>
+        auto bind_record(Record& record, const Renames&... renames) const {
+            CSVError error;
+            auto result = try_bind_record(error, record, renames...);
+            internals::throw_error(error);
+            return result;
+        }
+#endif
+#endif
+
+        /** Consume one record. A CSV conversion or width error preserves all destinations.
+         *  Error context numbers data records from one and physical columns from zero.
+         */
+        template<class... T>
+        bool try_read_row(CSVBinding<T...>& binding, CSVError& error) {
+            if (!binding.matches(col_names))
+                return internals::fail_static(error, CSVErrorCode::InvalidArgument,
+                    "This column binding does not belong to the reader.");
+            return try_read_binding(binding, error, [&binding](typename CSVBinding<T...>::Record& row) {
+                binding.publish_values(row, &binding.published_, nullptr, binding.destinations_);
+            });
+        }
+
+#if CSV_EXCEPTIONS_ENABLED
+        template<class... T>
+        bool read_row(CSVBinding<T...>& binding) {
+            CSVError error;
+            const bool read = try_read_row(binding, error);
+            internals::throw_error(error);
+            return read;
+        }
+
+        /** Consume the next row into the mapped members of `record`. */
+        template<class Record, csv::enable_if_t<internals::supports_record_read<Record>(), int> = 0>
+        bool read_row(Record& record) {
+            CSVError error;
+            const bool read = try_read_row(record, error);
+            internals::throw_error(error);
+            return read;
+        }
+#endif
+
+        /** Consume the next row into the mapped members of `record`.
+         *
+         *  Specialize csv::record_traits to map members. With C++26 reflection
+         *  enabled, a record without a specialization maps its direct data members
+         *  by name. All of those members must be writable public fields of supported
+         *  types. Returns false with a clear error at ordinary EOF.
+         *  Failure and EOF preserve the destination. String views published by
+         *  this overload stay valid until the next successful direct record read
+         *  from this reader or until its state is destroyed.
+         */
+        template<class Record, csv::enable_if_t<internals::supports_record_read<Record>(), int> = 0>
+        bool try_read_row(Record& record, CSVError& error) {
+            auto* binding = record_binding_for<Record>(error);
+            return binding && binding->read(*this, std::addressof(record), error);
+        }
 
         /** Read up to `max_rows` rows into a caller-owned batch buffer.
          *
@@ -12914,9 +13964,6 @@ namespace csv {
          * @param[in] max_rows Maximum number of rows to place into `out`.
          *
          * @note Like read_row(), this permanently consumes rows from the stream.
-         * @note `std::vector<CSVRow>` is intentionally the only supported container:
-         *       it matches the public batch-consumption pattern better than the
-         *       internal deque-based producer/consumer queue.
          *
          * **Example:**
          * \snippet tests/test_read_csv_file.cpp CSVReader read_chunk Example
@@ -12929,45 +13976,110 @@ namespace csv {
         internals::throw_error(error);
         return read;
     }
-        iterator begin() {
-        CSVRow row;
-        if (!this->read_row(row)) {
-            return this->end();
+
+        /** Read a batch of mapped records. Throws on a CSV error and leaves the accepted prefix. */
+        template<class Record, csv::enable_if_t<internals::supports_record_read<Record>(), int> = 0>
+        bool read_chunk(std::vector<Record>& out, size_t max_rows) {
+            if (max_rows == 0) { out.clear(); return false; }
+            CSVError error;
+            const bool read = try_read_chunk(out, max_rows, error);
+            internals::throw_error(error);
+            return read;
         }
-        return CSVReader::iterator(this, std::move(row));
+
+        /** Collect remaining CSVRow objects or mapped records in input order.
+         *  CSVRow keeps its input storage alive. Mapped records require owning
+         *  text and must be default-constructible and movable or copyable.
+         *  As with read_chunk(), a failed read throws and does not rewind the
+         *  reader. At EOF the result is empty.
+         */
+        template<class Record, csv::enable_if_t<std::is_same<Record, CSVRow>::value ||
+            internals::supports_record_read<Record>(), int> = 0,
+            csv::enable_if_t<CanCollectRecord<Record>::value, int> = 0>
+        explicit operator std::vector<Record>() {
+            std::vector<Record> out;
+            if (parser && !error_ && physical_record_ == 0) {
+                // Even non-consuming lookahead can have started a worker.
+                read_scheduler_.join();
+                const size_t hint = parser->record_capacity_hint(sizeof(Record));
+                if (hint && hint <= out.max_size()) {
+                    try {
+                        out.reserve(hint);
+                    } catch (const std::bad_alloc&) {
+                        // A short first sample can overestimate the final allocation.
+                        // Let normal vector growth report any actual allocation failure.
+                    }
+                }
+            }
+            // A result too large for the vector must fail instead of returning a prefix.
+            read_chunk(out, (std::numeric_limits<size_t>::max)());
+            return out;
+        }
+
+        /** Read the first available row and return an iterator positioned on it. */
+        iterator begin() {
+        return rows().begin();
     }
+
+        /** Return the past-the-end iterator. */
         CSV_CONST iterator end() const noexcept;
+
+        /** Consume rows as `T` through a single-pass range. The reader must outlive
+         *  the range and its iterators. Conversion follows the corresponding
+         *  read_row() overload. `T` must be default-constructible and copyable.
+         *  In `*it++`, borrowed text refers to the previous record and remains valid
+         *  until the next successful direct record read or until reader state is destroyed.
+         */
+        template<class T = CSVRow>
+        row_range<T> rows() & noexcept { return row_range<T>(*this); }
 #endif
         /** Clear out and read a batch. Failure may leave a successfully consumed prefix.
          *  max_rows must be nonzero. Inspect error even when out contains rows.
          */
         bool try_read_chunk(std::vector<CSVRow>& out, size_t max_rows, CSVError& error) {
-        error.clear();
         out.clear();
+        if (!validate_chunk_size(max_rows, error)) return false;
+        if (active_plan_) finish_bound_read();
 
-        if (max_rows == 0) {
-            return internals::fail_static(error, CSVErrorCode::InvalidArgument, "read_chunk() requires a non-zero row count.");
-        }
-
-        while (out.size() < max_rows) {
-            if (check_for_rows()) {
-                if (this->records->empty()) {
-                    continue;
-                }
-
-                const size_t before_size = out.size();
-                this->drain_rows_into_chunk(out, max_rows);
-                if (error_) { error = error_; return false; }
-
-                if (out.size() == before_size) {
-                    continue;
-                }
+        const auto prepare = [&out, max_rows](size_t count) {
+            const size_t needed = out.size() + count;
+            if (out.capacity() < needed) {
+                const size_t limit = std::min(max_rows, out.max_size());
+                const size_t growth = std::min(out.capacity(), limit - out.capacity());
+                out.reserve(std::max(needed, out.capacity() + growth));
             }
-            else { error = error_; return !error && !out.empty(); }
-        }
+        };
+        const auto append = [this, &out](CSVRow row) {
+            if (accept_ordinary_row(row)) {
+                out.push_back(std::move(row));
+                ++_n_rows;
+            }
+            return !error_;
+        };
+        drain_reader_chunks(*records, [this] { parser->next_rows(); },
+            out, max_rows, prepare, append);
 
-        return true;
+        error = error_;
+        return !error && !out.empty();
     }
+
+        /** Clear `out` and read up to `max_rows` mapped records in stream order.
+         *  Each record starts value-initialized. The record must be default-constructible
+         *  and movable or copyable. Use owning strings for mapped text in a batch.
+         *  A mapping to a borrowed string view is rejected before consuming rows.
+         *  `max_rows` must be nonzero. Pass the maximum `size_t` to read all remaining rows.
+         *  The vector grows as rows are appended. A CSV error returns false and may
+         *  leave an already consumed prefix in `out`.
+         *  Ordinary EOF clears `error` and returns true only if this call produced rows.
+         */
+        template<class Record, csv::enable_if_t<internals::supports_record_read<Record>(), int> = 0>
+        bool try_read_chunk(std::vector<Record>& out, size_t max_rows, CSVError& error) {
+            out.clear();
+            if (!validate_chunk_size(max_rows, error)) return false;
+            if (error_) { error = error_; return false; }
+            auto* binding = record_binding_for<Record, true>(error);
+            return binding && binding->read_chunk(*binding, *this, std::addressof(out), max_rows, error);
+        }
 
         ///@}
 
@@ -12975,15 +14087,15 @@ namespace csv {
         ///@{
         /** Return the resolved parsing format for this CSV source.
          *
-         * The returned format reflects delimiter/header inference and the active
-         * column names after construction.
+         * The returned format includes the inferred delimiter and header, active
+         * column names, and total input budget. Reusing an automatic budget on a
+         * new reader scales it for that reader's worker count.
          */
         CSVFormat get_format() const {
         CSVFormat new_format = this->_format;
 
-        // Since users are normally not allowed to set
-        // column names and header row simulatenously,
-        // we will set the backing variables directly here
+        // The public setters make column names and the header row mutually
+        // exclusive. Set both directly to preserve the resolved format.
         new_format.col_names = this->col_names->get_col_names();
         new_format.header = this->_format.header;
 
@@ -13048,6 +14160,7 @@ namespace csv {
         this->col_names->set_policy(this->_format.get_column_name_policy());
         this->col_names->set_col_names(names);
         this->n_cols = names.size();
+        record_binding_.reset();
     }
 
         /** @name CSV Settings **/
@@ -13064,7 +14177,7 @@ namespace csv {
         std::unique_ptr<internals::parser::CSVParserDriverBase> parser = nullptr;
 
         /** Queue of parsed CSV rows */
-        std::unique_ptr<RowCollection> records{new RowCollection(100)};
+        std::unique_ptr<internals::ReaderQueue<CSVRow>> records;
 
         /**
          * Optional owned stream used by two paths:
@@ -13082,38 +14195,17 @@ namespace csv {
          */
         ///@{
         bool read_csv(size_t bytes = internals::CSV_CHUNK_SIZE_DEFAULT) {
-        // SCHEDULED READ FUNCTION: Runs asynchronously when runtime threading
-        // is enabled, or synchronously when CSVFormat::threading(false) is active.
-        //
-        // Threading model:
-        // 1. notify_all() - signals read_row() that worker is active
-        // 2. parser->next() - reads and parses bytes (10MB chunks)
-        // 3. kill_all() - signals read_row() that worker is done
-        //
-        // Operational errors stay on the source adapter until the consumer joins.
-        // In exception-enabled builds, CSVReadScheduler catches exceptions and rethrows
-        // them on the consumer thread. Bug #282 fixed cases where worker
-        // exceptions were swallowed, causing std::terminate().
-        
-        // Tell read_row() to listen for CSV rows
-        this->records->notify_all();
-
-        CSV_TRY {
-            this->parser->set_output(*this->records);
-            this->parser->next(bytes);
-
-            if (!parser->error() && !this->header_trimmed) {
-                this->trim_header();
-            }
-        }
-        CSV_CATCH((...), {
-            this->records->kill_all();
-            throw;
-        })
-
-        // Tell read_row() to stop waiting
-        this->records->kill_all();
-
+        // Protected entry point for derived readers. Preserve worker completion
+        // notification on both normal and exceptional exits.
+        if (active_plan_) finish_bound_read();
+        read_scheduler_.join();
+        read_scheduler_.rethrow_exception_if_any();
+        // Keep the current window available for width diagnostics until its queue drains.
+        if (records->has_rows() || error_ || !parser || parser->eof() || bytes == 0) return true;
+        publish_rows(*records, [this, bytes] {
+            // A smaller request can leave a record for a later full-budget read.
+            parser->next(std::min(bytes, _chunk_size));
+        });
         return true;
     }
         ///@}
@@ -13123,24 +14215,411 @@ namespace csv {
     private:
         struct initialize_tag {};
         CSVReader(const CSVFormat& format, initialize_tag)
-            : _format(format), read_scheduler_(format.is_threading_enabled()) {}
+            : _format(format), records(new internals::ReaderQueue<CSVRow>(format.is_threading_enabled())),
+              read_scheduler_(format.is_threading_enabled()) {}
         CSVError error_;
-        void open_file(csv::string_view filename, const CSVFormat& format);
+        // A binding determines T at runtime. Only a change of read mode needs
+        // type erasure; producing and consuming records both use ReaderQueue<T>.
+        std::shared_ptr<const void> active_plan_;
+        // A queue is installed with the plan only for background bound reads.
+        std::shared_ptr<void> active_queue_;
+        bool (*next_offset_)(void*, size_t&) = nullptr;
+        size_t physical_record_ = 0;
+        struct RecordBinding {
+            using ReadChunk = bool (*)(RecordBinding&, CSVReader&, void*, size_t, CSVError&);
 
-        /** Whether or not rows before header were trimmed */
-        bool header_trimmed = false;
+            RecordBinding(const void* record_type, ReadChunk chunk_reader)
+                : type(record_type), read_chunk(chunk_reader) {}
+            virtual ~RecordBinding() = default;
+            virtual bool read(CSVReader&, void*, CSVError&) = 0;
+            const void* const type;
+            const ReadChunk read_chunk;
+        };
 
-        /** How many rows up to and including the header have been trimmed */
-        int header_rows_trimmed_ = 0;
-        
+        // Retain only the last implicit mapping. Published views survive a change
+        // of mapping until a new direct record is successfully published.
+        std::unique_ptr<RecordBinding> record_binding_;
+        struct RecordViews {
+            std::shared_ptr<void> current;
+            std::shared_ptr<void> previous;
+            bool retain_previous = false;
+        };
+        std::unique_ptr<RecordViews> record_views_;
+
+        template<class Record>
+        static const void* record_type() noexcept {
+            static char identity;
+            return &identity;
+        }
+
+        template<class Record, bool Batch = false>
+        CSV_FORCE_INLINE RecordBinding* record_binding_for(CSVError& error) {
+            if ((!record_binding_ || record_binding_->type != record_type<Record>() ||
+                (Batch && !record_binding_->read_chunk)) &&
+                !configure_record_binding<Record, Batch>(error)) return nullptr;
+            return record_binding_.get();
+        }
+
+        template<class Row, class... T>
+        struct TypedRecordBinding final : RecordBinding {
+            template<bool Batch>
+            explicit TypedRecordBinding(std::integral_constant<bool, Batch> batch, T Row::*... members)
+                : RecordBinding(record_type<Row>(), chunk_reader(batch)), members_(members...) {}
+
+            bool read(CSVReader& reader, void* destination, CSVError& error) override {
+                return reader.try_read_binding(binding_, error,
+                    [this, &reader, destination](typename CSVBinding<T...>::Record& row) {
+                        std::shared_ptr<void>* published = nullptr;
+                        constexpr size_t views = CSVBinding<T...>::view_count;
+                        if (views) {
+                            if (!reader.record_views_) reader.record_views_.reset(new RecordViews);
+                            auto& storage = *reader.record_views_;
+                            if (storage.retain_previous) {
+                                // Postfix needs the old bytes through this successful read.
+                                storage.current.swap(storage.previous);
+                            }
+                            published = &storage.current;
+                        }
+                        binding_.publish_values(row, published, static_cast<Row*>(destination), members_);
+                    });
+            }
+
+            CSVBinding<T...> binding_;
+            std::tuple<T Row::*...> members_;
+
+        private:
+            // Instantiate vector operations only when the batch API is used. A scalar
+            // read into an existing record does not require copying or moving it.
+            static ReadChunk chunk_reader(std::false_type) noexcept { return nullptr; }
+            static ReadChunk chunk_reader(std::true_type) noexcept { return &collect_chunk; }
+
+            static bool collect_chunk(RecordBinding& binding, CSVReader& reader, void* destination,
+                size_t max_rows, CSVError& error) {
+                using CanCollect = std::integral_constant<bool,
+                    CSVBinding<T...>::view_count == 0 && CanCollectRecord<Row>::value>;
+                return static_cast<TypedRecordBinding&>(binding).collect(
+                    reader, destination, max_rows, error, CanCollect{});
+            }
+
+            bool collect(CSVReader& reader, void* destination, size_t max_rows,
+                CSVError& error, std::true_type) {
+                auto& out = *static_cast<std::vector<Row>*>(destination);
+                const auto append = [this, &out](typename CSVBinding<T...>::Record& staged) {
+                    Row record{};
+                    binding_.publish_values(staged, nullptr, std::addressof(record), members_);
+                    using PushValue = typename std::conditional<std::is_move_constructible<Row>::value,
+                        Row&&, const Row&>::type;
+                    out.push_back(static_cast<PushValue>(record));
+                };
+                return reader.try_read_binding_chunk(binding_, out, max_rows, error, append);
+            }
+
+            bool collect(CSVReader&, void*, size_t, CSVError& error, std::false_type) {
+                return internals::fail_static(error, CSVErrorCode::InvalidArgument,
+                    CSVBinding<T...>::view_count
+                    ? "read_chunk() requires owning mapped text; use std::string for batch records."
+                    : "read_chunk() requires a default-constructible record that can be moved or copied.");
+            }
+        };
+
+        template<class Row, bool Batch>
+        struct RecordBinder {
+            const internals::ColNamesPtr& schema;
+            std::unique_ptr<RecordBinding>& binding;
+            CSVError& error;
+
+            template<class... Owner, class... T>
+            void operator()(const internals::RecordColumn<Owner, T>&... columns) const {
+                if (error) return;
+                if (binding) {
+                    internals::fail_static(error, CSVErrorCode::InvalidArgument,
+                        "A record mapping must bind its columns in one call.");
+                    return;
+                }
+                // The constructor accepts only member pointers implicitly convertible to Row's.
+                std::unique_ptr<TypedRecordBinding<Row, T...>> candidate(
+                    new TypedRecordBinding<Row, T...>(std::integral_constant<bool, Batch>{}, columns.member...));
+                if (candidate->binding_.configure(schema, error, columns...))
+                    binding = std::move(candidate);
+            }
+        };
+
+        template<class Row, bool Batch>
+        bool configure_record_binding(CSVError& error) {
+            error.clear();
+            if (error_) { error = error_; return false; }
+            std::unique_ptr<RecordBinding> candidate;
+            internals::bind_record_columns<Row>(RecordBinder<Row, Batch>{col_names, candidate, error});
+            if (error) return false;
+            if (!candidate)
+                return internals::fail_static(error, CSVErrorCode::InvalidArgument,
+                    "A record mapping must bind at least one column.");
+            record_binding_ = std::move(candidate);
+            return true;
+        }
+
+        bool accept_width(size_t width, csv::string_view raw) {
+        const auto policy = this->_format.variable_column_policy;
+        if (policy == VariableColumnPolicy::KEEP_NON_EMPTY) return width != 0;
+        if (width == n_cols) return true;
+        if (policy == VariableColumnPolicy::THROW) {
+            return internals::fail(error_, CSVErrorCode::RowLengthMismatch,
+                internals::make_prefixed_message(width < n_cols ? internals::ERROR_ROW_TOO_SHORT
+                    : internals::ERROR_ROW_TOO_LONG, raw));
+        }
+        return policy != VariableColumnPolicy::IGNORE_ROW;
+    }
+        bool accept_queued_width(size_t width, size_t offset, size_t length) {
+        if (_format.variable_column_policy != VariableColumnPolicy::THROW || width == n_cols) {
+            return accept_width(width, {});
+        }
+        read_scheduler_.join();
+        return accept_width(width, parser->resident_text(offset).substr(0, length));
+    }
+        CSV_FORCE_INLINE bool matches_nonempty_width(size_t width) const noexcept {
+            return width == n_cols && width != 0;
+        }
+        void finish_bound_read();
+        bool read_buffered_row_for_binding(CSVRow& row) {
+        finish_bound_read();
+        do {
+            while (records->has_rows()) {
+                CSVRow candidate = records->pop();
+                if (accept_ordinary_row(candidate)) {
+                    row = std::move(candidate);
+                    return true;
+                }
+                if (error_) return false;
+            }
+            read_scheduler_.join();
+        } while (records->has_rows());
+        read_scheduler_.rethrow_exception_if_any();
+        if (parser->error()) error_ = parser->error();
+        return false;
+    }
+
+        template<class Binding, class Publish>
+        bool read_buffered_binding(Binding& binding, const Publish& publish) {
+            CSVRow row;
+            if (!read_buffered_row_for_binding(row) ||
+                !binding.convert_ordinary(physical_record_, row, error_, publish)) return false;
+            ++_n_rows;
+            return true;
+        }
+
+        template<class Binding, class Publish>
+        bool try_read_binding(Binding& binding, CSVError& error, const Publish& publish) {
+            error.clear();
+            if (error_) { error = error_; return false; }
+            if (active_plan_.get() != binding.plan_.get()) {
+                if (read_buffered_binding(binding, publish)) return true;
+                if (error_) { error = error_; return false; }
+                activate_binding(binding);
+            }
+            const bool ok =
+#if CSV_ENABLE_THREADS
+                active_queue_ ? read_threaded_binding(binding, publish) :
+#endif
+                read_serial_binding(binding, publish);
+            if (!ok) error = error_;
+            return ok;
+        }
+
+        template<class Binding, class Row, class Publish>
+        bool try_read_binding_chunk(Binding& binding, std::vector<Row>& out, size_t max_rows,
+            CSVError& error, const Publish& publish) {
+            if (active_plan_.get() != binding.plan_.get()) {
+                while (out.size() < max_rows && read_buffered_binding(binding, publish)) {}
+                if (error_) { error = error_; return false; }
+                if (out.size() == max_rows) return true;
+                activate_binding(binding);
+            }
+#if CSV_ENABLE_THREADS
+            if (active_queue_) {
+                read_threaded_binding_chunk(binding, out, max_rows, publish);
+            } else
+#endif
+            {
+                while (out.size() < max_rows && read_serial_binding(binding, publish)) {}
+            }
+            error = error_;
+            return !error && !out.empty();
+        }
+
+#if CSV_ENABLE_THREADS
+        template<class Binding>
+        using BoundQueue = internals::ReaderQueue<typename Binding::Record>;
+#endif
+
+        template<class Binding>
+        void activate_binding(const Binding& binding) {
+#if CSV_ENABLE_THREADS
+            if (_format.is_threading_enabled()) {
+                using Queue = BoundQueue<Binding>;
+                active_queue_ = std::make_shared<Queue>();
+                next_offset_ = [](void* ptr, size_t& offset) {
+                    auto& queue = *static_cast<Queue*>(ptr);
+                    if (!queue.has_rows()) return false;
+                    offset = queue.pop().source_offset;
+                    return true;
+                };
+            }
+#endif
+            active_plan_ = binding.plan_;
+        }
+
+        template<class Binding, class Publish>
+        CSV_FORCE_INLINE bool commit_read_binding(Binding& binding, typename Binding::Record& row,
+            const Publish& publish) {
+            if (!binding.commit(physical_record_, row, error_, publish)) return false;
+            ++_n_rows;
+            return true;
+        }
+
+        template<class Binding, class Publish>
+        bool read_serial_binding(Binding& binding, const Publish& publish) {
+            auto sink = binding.serial_sink();
+            while (parser->next_bound(_chunk_size, sink)) {
+                ++physical_record_;
+                const size_t width = binding.staged_.width;
+                if (!matches_nonempty_width(width)) {
+                    if (!accept_width(width, binding.raw_)) {
+                        if (error_) return false;
+                        continue;
+                    }
+                }
+                return commit_read_binding(binding, binding.staged_, publish);
+            }
+            error_ = parser->error();
+            return false;
+        }
+
+#if CSV_ENABLE_THREADS
+        template<class Binding>
+        struct BoundReadWindow {
+            // The queue and plan outlive the worker independently of the binding
+            // and its caller-owned destinations.
+            CSVReader& reader;
+            BoundQueue<Binding>& queue;
+
+            void operator()() const {
+                const auto& plan = *static_cast<const typename Binding::Plan*>(reader.active_plan_.get());
+                reader.parser->next_bound_window(reader._chunk_size, plan, *queue.shared());
+            }
+        };
+
+        template<class Record>
+        CSV_FORCE_INLINE bool accept_bound_record(const Record& row) {
+            ++physical_record_;
+            return matches_nonempty_width(row.width) ||
+                accept_queued_width(row.width, row.source_offset, row.raw_length);
+        }
+
+        template<class Binding, class Publish>
+        bool read_threaded_binding(Binding& binding, const Publish& publish) {
+            auto& queue = *static_cast<BoundQueue<Binding>*>(active_queue_.get());
+            const BoundReadWindow<Binding> parse{*this, queue};
+            while (ensure_queued_rows(queue, parse)) {
+                auto row = queue.pop();
+                if (accept_bound_record(row)) return commit_read_binding(binding, row, publish);
+                if (error_) return false;
+            }
+            return false;
+        }
+
+        template<class Binding, class Row, class Publish>
+        void read_threaded_binding_chunk(Binding& binding, std::vector<Row>& out, size_t max_rows,
+            const Publish& publish) {
+            auto& queue = *static_cast<BoundQueue<Binding>*>(active_queue_.get());
+            const BoundReadWindow<Binding> parse{*this, queue};
+            drain_reader_chunks(queue, parse, out, max_rows, [](size_t) {},
+                [this, &binding, &publish](typename Binding::Record&& staged) {
+                    if (accept_bound_record(staged)) return commit_read_binding(binding, staged, publish);
+                    return !error_;
+                });
+            // Consumed staging slots can still own strings from skipped records or
+            // swapped destinations. Release them when the detached batch is done.
+            if (error_ || queue.local().empty()) queue.local().clear();
+        }
+#endif
+
+        // Release waiting consumers even when the source throws. The scheduler
+        // transports the exception to the caller after the worker has finished.
+        template<class Queue, class Parse>
+        static void publish_rows(Queue& queue, const Parse& parse) {
+            queue.notify_all();
+            CSV_TRY { parse(); }
+            CSV_CATCH((...), { queue.kill_all(); throw; })
+            queue.kill_all();
+        }
+
+        template<class Queue, class Parse>
+        bool request_rows(Queue& queue, Parse parse) {
+            if (read_scheduler_.wait_if_active([&queue] { return queue.is_waitable(); },
+                [&queue] { queue.wait(); })) return true;
+            read_scheduler_.join();
+            if (queue.has_rows()) return true;
+            read_scheduler_.rethrow_exception_if_any();
+            if (!source_can_read_more()) return false;
+            read_scheduler_.run([&queue, parse] { publish_rows(queue, parse); },
+                [&queue] { queue.notify_all(); });
+            return true;
+        }
+
+        template<class Queue, class Parse>
+        CSV_FORCE_INLINE bool ensure_queued_rows(Queue& queue, const Parse& parse) {
+            while (!queue.has_rows()) {
+                if (!request_rows(queue, parse)) return false;
+            }
+            return true;
+        }
+
+        template<class Queue, class Parse, class Row, class Prepare, class Consume>
+        void drain_reader_chunks(Queue& queue, const Parse& parse, std::vector<Row>& out,
+            size_t max_rows, const Prepare& prepare, const Consume& consume) {
+            while (out.size() < max_rows && !error_ && ensure_queued_rows(queue, parse)) {
+                drain_reader_batch(queue, max_rows - out.size(), prepare, consume);
+            }
+        }
+
+        template<class Queue, class Prepare, class Consume>
+        void drain_reader_batch(Queue& queue, size_t remaining,
+            const Prepare& prepare, const Consume& consume) {
+            const size_t count = queue.prepare_batch(remaining);
+            prepare(count);
+            for (size_t i = 0; i < count; ++i) {
+                if (!consume(std::move(queue.local().take_front()))) break;
+            }
+        }
+
+        void open_file(csv::string_view filename, const CSVFormat& format) {
+#if defined(__EMSCRIPTEN__)
+        owned_stream.reset(new std::ifstream(std::string(filename), std::ios::binary));
+        if (!*owned_stream) {
+            internals::fail(error_, CSVErrorCode::OpenFailed,
+                internals::make_prefixed_message(internals::ERROR_CANNOT_OPEN_FILE, filename));
+            return;
+        }
+        init_from_stream(*owned_stream, format);
+#else
+        init_parser(std::unique_ptr<internals::parser::CSVParserDriverBase>(
+            new internals::parser::MmapParser(filename, format, col_names)));
+#endif
+    }
+
         /** @name Reader Scheduling: Flags and State */
         ///@{
         size_t _chunk_size = internals::CSV_CHUNK_SIZE_DEFAULT; /**< Current chunk size in bytes */
-        bool _read_requested = false; /**< Flag to detect infinite read loops (Issue #218) */
         internals::CSVReadScheduler read_scheduler_;
         ///@}
 
         void move_state_from(CSVReader& other) noexcept {
+            active_plan_ = std::move(other.active_plan_);
+            active_queue_ = std::move(other.active_queue_);
+            next_offset_ = other.next_offset_;
+            physical_record_ = other.physical_record_;
+            record_binding_ = std::move(other.record_binding_);
+            record_views_ = std::move(other.record_views_);
             this->_format = std::move(other._format);
             this->error_ = std::move(other.error_);
             this->col_names = std::move(other.col_names);
@@ -13149,10 +14628,7 @@ namespace csv {
             this->owned_stream = std::move(other.owned_stream);
             this->n_cols = other.n_cols;
             this->_n_rows = other._n_rows;
-            this->header_trimmed = other.header_trimmed;
-            this->header_rows_trimmed_ = other.header_rows_trimmed_;
             this->_chunk_size = other._chunk_size;
-            this->_read_requested = other._read_requested;
             this->read_scheduler_.set_threading_enabled(this->_format.is_threading_enabled());
             this->read_scheduler_.adopt_exception(other.read_scheduler_.take_exception());
             other.reset_after_move();
@@ -13161,9 +14637,6 @@ namespace csv {
         void reset_after_move() noexcept {
             this->n_cols = 0;
             this->_n_rows = 0;
-            this->header_trimmed = false;
-            this->header_rows_trimmed_ = 0;
-            this->_read_requested = false;
             this->_chunk_size = internals::CSV_CHUNK_SIZE_DEFAULT;
         }
 
@@ -13190,6 +14663,7 @@ namespace csv {
         }
 
         this->parser = std::move(parser_impl);
+        this->parser->set_output(*records);
         this->initial_read();
     }
 
@@ -13207,45 +14681,29 @@ namespace csv {
         void initial_read() {
         // Issue #337: A single read window may end before the header row when
         // earlier rows are long, so keep reading until the header is consumed.
+        size_t remaining = _format.header < 0 ? 0 : static_cast<size_t>(_format.header) + 1;
         do {
-            const int trimmed_before = this->header_rows_trimmed_;
-            this->read_scheduler_.run([this] { this->read_csv(this->_chunk_size); });
-            this->read_scheduler_.join();
-            this->read_scheduler_.rethrow_exception_if_any();
+            parser->next_header(_chunk_size, remaining);
             if (parser->error()) {
                 error_ = parser->error();
                 return;
             }
-
-            // trim_header() drains the queue until the header is consumed, so an
-            // untrimmed header with no progress means the read produced no rows.
-            if (!this->header_trimmed && !this->parser->eof()
-                && this->header_rows_trimmed_ == trimmed_before) {
+            if (remaining && !records->has_rows() && !parser->eof()) {
                 internals::fail(error_, CSVErrorCode::RowTooLarge,
                     internals::make_row_larger_than_chunk_message(this->_chunk_size));
                 return;
             }
-        } while (!this->header_trimmed && !this->parser->eof());
-    }
-
-        void trim_header() {
-        if (!this->header_trimmed) {
-            // The rows up to and including the header may arrive over several
-            // reads, so track progress instead of assuming one read holds them all.
-            while (this->header_rows_trimmed_ <= this->_format.header && !this->records->empty()) {
-                if (this->header_rows_trimmed_ == this->_format.header && this->col_names->empty()) {
-                    this->set_col_names(this->records->pop_front());
+            while (remaining && records->has_rows()) {
+                CSVRow row = parser->pop_header_row();
+                if (!row.data) {
+                    internals::packed_row_too_large(error_);
+                    return;
                 }
-                else {
-                    this->records->pop_front();
-                }
-
-                this->header_rows_trimmed_++;
+                if (--remaining == 0 && col_names->empty()) set_col_names(row);
             }
-
-            this->header_trimmed = this->header_rows_trimmed_ > this->_format.header;
-        }
+        } while (remaining && !parser->eof());
     }
+
         ///@}
 
         /** @name Reading Helpers
@@ -13253,84 +14711,46 @@ namespace csv {
          *  Shared consumer-side logic used by both single-row and batch reads.
          */
         ///@{
-        /** Mark parser progress and apply variable-column policy.
-         *  A THROW-policy mismatch records a terminal error in error_.
-         */
-        bool row_is_returnable(const CSVRow& candidate);
-
-        /** Apply variable-column policy to a parsed row and emit it if accepted. */
-        bool accept_row(CSVRow&& candidate, CSVRow* single_row, std::vector<CSVRow>* batch_rows) {
-        if (!this->row_is_returnable(candidate)) {
-            return false;
+        // A THROW-policy mismatch records a terminal error in error_.
+        CSV_FORCE_INLINE bool row_is_returnable(const CSVRow& candidate) {
+            const size_t width = candidate.size();
+            if (matches_nonempty_width(width)) return true;
+            if (!candidate.data) return internals::packed_row_too_large(error_);
+            return accept_queued_width(width, candidate.byte_offset(), candidate.raw_length());
         }
 
-        if (single_row != nullptr) {
-            *single_row = std::move(candidate);
-        } else if (batch_rows != nullptr) {
-            batch_rows->push_back(std::move(candidate));
-        } else {
-            return false;
+        /** Count a consumed physical record and apply the variable-column policy. */
+        CSV_FORCE_INLINE bool accept_ordinary_row(const CSVRow& candidate) {
+            ++physical_record_;
+            return row_is_returnable(candidate);
         }
-
-        this->_n_rows++;
-        return true;
-    }
 
         /**
-         * Try to pull more rows from the queue, returning false if we're done.
-         * 
-         * Returns true if parsing is still parsing, or the queue has hot and fresh
-         * rows ready.
+         * Wait for a row to become available, returning false at EOF or on error.
          */
-        bool check_for_rows() {
-        if (error_) return false;
-        if (!this->records->empty()) return true;
-
-        if (this->read_scheduler_.wait_if_active(
-            [this] { return this->records->is_waitable(); },
-            [this] { this->records->wait(); }
-        )) {
-            return true;
+        CSV_FORCE_INLINE bool check_for_rows() {
+            return !error_ && (records->has_rows() || wait_for_rows());
         }
 
-        this->read_scheduler_.join();
-        this->read_scheduler_.rethrow_exception_if_any();
-        if (parser->error()) {
-            error_ = parser->error();
-            return false;
-        }
-
-        if (this->parser->eof()) return false;
-
-        if (this->_read_requested && this->records->empty()) {
-            return internals::fail(error_, CSVErrorCode::RowTooLarge,
-                internals::make_row_larger_than_chunk_message(this->_chunk_size));
-        }
-
-        this->read_scheduler_.run(
-            [this] { this->read_csv(this->_chunk_size); },
-            [this] { this->records->notify_all(); }
-        );
-        this->read_scheduler_.rethrow_exception_if_any();
-        // The parser may still be running. Inspect its error only after join().
-        this->_read_requested = true;
+        bool wait_for_rows() {
+        // A request can complete without a row. Only the consumer removes rows,
+        // so once one is available the caller can safely consume it.
+        do {
+            if (!request_rows(*records, [this] { parser->next_rows(); })) return false;
+        } while (!records->has_rows());
+        return true;
+    }
+        bool source_can_read_more() {
+        // Callers join the scheduler before inspecting parser state.
+        if (parser->error()) { error_ = parser->error(); return false; }
+        if (parser->eof()) return false;
         return true;
     }
 
-        /** Drain as many already-queued rows as possible into a caller-owned chunk buffer.
-         *
-         *  Applies the same variable-column filtering policy as read_row(), but amortizes
-         *  queue synchronization across many rows.
-         */
-        void drain_rows_into_chunk(std::vector<CSVRow>& out, size_t max_rows) {
-        std::vector<CSVRow> drained;
-        drained.reserve(max_rows - out.size());
-        this->records->drain_front(drained, max_rows - out.size());
-
-        for (size_t i = 0; i < drained.size(); ++i) {
-            this->accept_row(std::move(drained[i]), nullptr, &out);
-            if (error_) break;
-        }
+        static bool validate_chunk_size(size_t max_rows, CSVError& error) {
+        error.clear();
+        return max_rows != 0 || internals::fail_static(error, CSVErrorCode::InvalidArgument,
+            "read_chunk() requires a non-zero row count.");
     }
         ///@}
     };
@@ -13456,7 +14876,9 @@ namespace internals {
         return CheckedFieldRange<Row>(row, error);
     }
 }
+}
 
+namespace csv {
     template<typename KeyType>
     class DataFrame;
     template<typename KeyType>
@@ -13487,7 +14909,7 @@ namespace csv { namespace internals {
 
 namespace csv {
 namespace internals {
-    static int DECIMAL_PLACES = 5;
+    CSV_INLINE_VARIABLE int DECIMAL_PLACES = 5;
 
         /** Compute 10 to the power of an integral exponent. */
         template<typename T>
@@ -13519,9 +14941,7 @@ namespace internals {
             return ret;
         }
 
-        /**
-         * Calculate the absolute value of a number
-         */
+        /** Calculate the absolute value of a number. */
         template<typename T = int>
         inline T csv_abs(T x) {
             return abs(x);
@@ -13557,9 +14977,7 @@ namespace internals {
             return fabsl(x);
         }
 
-        /** 
-         * Calculate the number of digits in a number
-         */
+        /** Calculate the number of digits in a number. */
         template<
             typename T,
             csv::enable_if_t<std::is_arithmetic<T>::value, int> = 0
@@ -13652,7 +15070,11 @@ namespace internals {
 }
 
 /** Sets how many places after the decimal will be written for floating point numbers. */
-inline static void set_decimal_places(int precision) {
+#ifdef CSV_HAS_CXX17
+inline void set_decimal_places(int precision) {
+#else
+static inline void set_decimal_places(int precision) {
+#endif
     internals::DECIMAL_PLACES = precision;
 }
 
@@ -14518,9 +15940,24 @@ namespace csv {
             values[col_index] = std::move(value);
         }
 
+        void erase(size_t col_index) {
+            row_overlay_lock_guard lock(this);
+            values.erase(col_index);
+        }
+
         bool empty() const {
             row_overlay_lock_guard lock(this);
             return values.empty();
+        }
+
+        std::vector<size_t> columns() const {
+            row_overlay_lock_guard lock(this);
+            std::vector<size_t> columns;
+            columns.reserve(values.size());
+            for (const auto& entry : values) {
+                columns.push_back(entry.first);
+            }
+            return columns;
         }
 
         RowOverlay snapshot() const {
@@ -14595,7 +16032,9 @@ namespace csv {
         std::atomic<RowOverlay*> ptr;
         std::unique_ptr<RowOverlay> owned;
     };
+}
 
+namespace csv {
     namespace internals {
         namespace data_frame {
             // Concrete backend identity only: deliberately no virtual functions.
@@ -14650,47 +16089,49 @@ namespace csv {
             /** Shared lossless owned-row construction for insertion and materialization. */
             class RowStorageBuilder {
             public:
-                explicit inline RowStorageBuilder(ConstColNamesPtr names) : names_(std::move(names)) {}
+                explicit inline RowStorageBuilder(ConstColNamesPtr names, size_t source_start = 0)
+                {
+                    arena_.reset(names, source_start, false, 4096);
+                }
 
-                inline void begin_row() {
-                    // Offsets are chunk-local. Rotate between rows instead of accumulating
-                    // arbitrarily large offsets when rebuilding a large table.
-                    if (!data_ || bytes_ >= CSV_CHUNK_SIZE_DEFAULT || data_->fields.size() >= CSV_CHUNK_SIZE_DEFAULT) {
-                        data_ = std::make_shared<RawCSVData>();
-                        data_->col_names = std::const_pointer_cast<ColNames>(names_);
-                        bytes_ = 0;
-                    }
-                    field_start_ = data_->fields.size();
-                    data_->fields.reserve_for_source_size(field_start_ + names_->size());
+                inline void begin_row(size_t fields) {
+                    arena_.expect(fields);
+                    count_ = 0;
                 }
 
                 inline void append_field(csv::string_view value) {
-                    const size_t offset = data_->quote_arena.append(value);
-                    data_->fields.emplace_back(offset, value.size(), true);
-                    bytes_ += value.size();
+                    auto* p = arena_.prepare(count_, value.size());
+                    if (!p) { ++count_; return; }
+                    if (!value.empty()) std::memcpy(p, value.data(), value.size());
+                    arena_.commit(count_++, value.size());
                 }
 
-                inline CSVRow finish_row() const {
-                    return CSVRow(data_, 0, field_start_, data_->fields.size() - field_start_);
+                inline CSVRow finish_row(CSVError& error) {
+                    const auto record = arena_.finish(count_);
+                    if (!record) {
+                        packed_row_too_large(error);
+                        return {};
+                    }
+                    return CSVRow(arena_.owner(), 0, record, count_, 0);
                 }
 
-                static inline CSVRow make_row(const std::vector<std::string>& values, ConstColNamesPtr names) {
+                static inline CSVRow make_row(const std::vector<std::string>& values, ConstColNamesPtr names, CSVError& error) {
                     RowStorageBuilder storage(std::move(names));
-                    storage.begin_row();
+                    storage.begin_row(values.size());
                     for (const auto& value : values) { storage.append_field(csv::string_view(value)); }
-                    return storage.finish_row();
+                    return storage.finish_row(error);
                 }
 
                 template<typename FieldAt>
                 static inline std::vector<CSVRow> insert_column(
                     size_t count, ConstColNamesPtr names, size_t index,
-                    const std::string& default_value, const FieldAt& field_at
+                    const std::string& default_value, CSVError& error, const FieldAt& field_at
                 ) {
                     std::vector<CSVRow> rebuilt;
                     rebuilt.reserve(count);
                     RowStorageBuilder storage(names);
                     for (size_t row = 0; row < count; ++row) {
-                        storage.begin_row();
+                        storage.begin_row(names->size());
                         for (size_t column = 0; column < names->size(); ++column) {
                             if (column == index) { storage.append_field(csv::string_view(default_value)); }
                             else {
@@ -14698,25 +16139,39 @@ namespace csv {
                                 storage.append_field(csv::string_view(value));
                             }
                         }
-                        rebuilt.push_back(storage.finish_row());
+                        rebuilt.push_back(storage.finish_row(error));
+                        if (error) return {};
                     }
                     return rebuilt;
                 }
 
             private:
-                ConstColNamesPtr names_;
-                RawCSVDataPtr data_;
-                size_t bytes_ = 0;
-                size_t field_start_ = 0;
+                PackedWriter arena_;
+                size_t count_ = 0;
             };
-        
+        }
+    }
+}
+
+namespace csv {
+    namespace internals {
+        namespace data_frame {
             // Read the same decoded, trimmed field bytes without scalar metadata.
             struct RowViewAccessor {
                 static inline csv::string_view view(const CSVRow& row, size_t column) {
-                    return row.get_field_impl(column, row.data);
+#if CSV_EXCEPTIONS_ENABLED
+                    if (column >= row.size()) throw std::runtime_error(CSV_ERROR_INDEX_OUT_OF_BOUNDS);
+#endif
+                    return row.get_field(column);
                 }
             };
-        
+        }
+    }
+}
+
+namespace csv {
+    namespace internals {
+        namespace data_frame {
             /** Direct parsed-row backend and stable physical backing for editing.
              * First-edit promotion never moves or destroys this storage.
              */
@@ -14747,7 +16202,7 @@ namespace csv {
 
                 inline CSVRow make_inserted_row(const std::vector<std::string>& row, CSVError& error) const {
                     if (!validate_row(row, n_cols(), error)) return {};
-                    return RowStorageBuilder::make_row(row, names_);
+                    return RowStorageBuilder::make_row(row, names_, error);
                 }
 
                 inline void reserve_insert() { reserve_next(rows_); }
@@ -14772,7 +16227,13 @@ namespace csv {
                 ConstColNamesPtr names_ = std::make_shared<ColNames>();
                 std::vector<CSVRow> rows_;
             };
-        
+        }
+    }
+}
+
+namespace csv {
+    namespace internals {
+        namespace data_frame {
             /** Overlay-aware backend. Owns visible schema and all column mutation logic.
              * Physical rows stay in the stable clean backing; promotion leaves readers
              * and proxies bound to the same objects. Structural operations are exclusive.
@@ -14820,10 +16281,10 @@ namespace csv {
                 }
                 inline CSVRow make_inserted_row(const std::vector<std::string>& row, CSVError& error) const {
                     if (!validate_row(row, n_cols(), error)) return {};
-                    if (column_indices_.empty() && n_cols() == backing_->n_cols()) { return RowStorageBuilder::make_row(row, backing_->names()); }
+                    if (column_indices_.empty() && n_cols() == backing_->n_cols()) { return RowStorageBuilder::make_row(row, backing_->names(), error); }
                     std::vector<std::string> expanded(backing_->n_cols());
                     for (size_t i = 0; i < row.size(); ++i) { expanded[physical_column(i)] = row[i]; }
-                    return RowStorageBuilder::make_row(expanded, backing_->names());
+                    return RowStorageBuilder::make_row(expanded, backing_->names(), error);
                 }
                 inline void reserve_insert() {
                     backing_->reserve_insert();
@@ -14915,15 +16376,16 @@ namespace csv {
                     // Select a concrete materializer once. An unpublished clean-input
                     // mutation backend has neither slot allocation nor per-field lookups.
                     std::vector<CSVRow> rebuilt = edits_.empty() && column_indices_.empty()
-                        ? RowStorageBuilder::insert_column(backing_->rows().size(), names, index, default_value,
+                        ? RowStorageBuilder::insert_column(backing_->rows().size(), names, index, default_value, error,
                             [this](size_t row, size_t column) { return RowViewAccessor::view(backing_->rows()[row], column); })
-                        : RowStorageBuilder::insert_column(backing_->rows().size(), names, index, default_value,
+                        : RowStorageBuilder::insert_column(backing_->rows().size(), names, index, default_value, error,
                             [this](size_t row, size_t column) -> std::string {
                                 const CellBinding cell = bind(row, column);
                                 std::string value;
                                 if (cell.overlay && cell.overlay->try_get_copy(cell.physical_column, value)) { return value; }
                                 return std::string(RowViewAccessor::view(backing_->rows()[row], cell.physical_column));
                             });
+                    if (error) return false;
                     // Prepare everything before releasing parsed backing or view-key bytes.
                     if (!before_replace(error)) return false;
                     backing_->replace_rows(std::move(rebuilt), std::move(names));
@@ -14938,7 +16400,13 @@ namespace csv {
                 std::vector<size_t> column_indices_;
                 std::mutex creation_lock_;
             };
-        
+        }
+    }
+}
+
+namespace csv {
+    namespace internals {
+        namespace data_frame {
             /** C++11 tagged choice of concrete backends, without a vtable.
              *
              * The clean backing remains alive after first-edit publication. A reader
@@ -15120,7 +16588,9 @@ namespace csv {
             };
         }
     }
+}
 
+namespace csv {
     class DataFrameCell : public CSVField {
     public:
 #if CSV_EXCEPTIONS_ENABLED
@@ -15337,7 +16807,9 @@ namespace csv {
         bool frame_bound_ = false;
         std::string owned_value_;
     };
+}
 
+namespace csv {
     namespace internals {
         template<typename Owner, typename Proxy, typename Accessor>
         class indexed_proxy_iterator {
@@ -15394,7 +16866,9 @@ namespace csv {
             mutable Proxy cached_proxy_;
         };
     }
+}
 
+namespace csv {
     template<typename KeyType>
     class DataFrameColumn {
     public:
@@ -15512,17 +16986,14 @@ namespace csv {
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /** Access a visible cell value by row index without allowing edits. */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameCell operator[](size_t row_index) const {
             CSVError error;
             auto result = this->try_field(row_index, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /** Access a visible cell value as a string_view without materializing a DataFrameCell.
          *
@@ -15530,17 +17001,14 @@ namespace csv {
          *  sparse edit overlay, the returned view points into overlay-owned
          *  storage and must not be retained across DataFrame mutation.
          */
-#if CSV_EXCEPTIONS_ENABLED
         csv::string_view get_sv(size_t row_index) const {
             CSVError error;
             auto result = this->try_get_sv(row_index, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /** Materialize this column as a vector of converted values. */
-#if CSV_EXCEPTIONS_ENABLED
         template<typename T = std::string>
         std::vector<T> to_vector() const {
             CSVError error;
@@ -15548,10 +17016,8 @@ namespace csv {
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /** Convert to a vector of strings. */
-#if CSV_EXCEPTIONS_ENABLED
         operator std::vector<std::string>() const {
             std::vector<std::string> result;
             result.reserve(this->size());
@@ -15559,13 +17025,11 @@ namespace csv {
                 result.emplace_back(this->make_cell(i, false).get_sv());
             return result;
         }
-#endif
 
         /** Delete this column from the parent DataFrame.
          *
          *  Structural mutation invalidates outstanding row, column, and cell proxies.
          */
-#if CSV_EXCEPTIONS_ENABLED
         bool erase() {
             CSVError error;
             const bool result = this->try_erase(error);
@@ -15684,7 +17148,9 @@ namespace csv {
 
         internals::parallel::IndexedTaskPool task_pool_;
     };
+}
 
+namespace csv {
     class DataFrameOptions {
     public:
         DataFrameOptions() = default;
@@ -15732,6 +17198,9 @@ namespace csv {
         bool throw_on_missing_key = true;
     };
 
+}
+
+namespace csv {
     template<typename KeyType>
     class DataFrameRow {
     public:
@@ -15761,24 +17230,18 @@ namespace csv {
         DataFrameCell operator[](const std::string& col) {
             return field_or_throw(*this, col);
         }
-#endif
 
         /** Access a field by position, preserving edit support. */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameCell operator[](size_t n) {
             return field_or_throw(*this, n);
         }
-#endif
 
         /** Access a field by column name, checking edits first. */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameCell operator[](const std::string& col) const {
             return field_or_throw(*this, col);
         }
-#endif
 
         /** Access a field by position, checking edits first. */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameCell operator[](size_t n) const {
             return field_or_throw(*this, n);
         }
@@ -15840,10 +17303,8 @@ namespace csv {
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /** Convert to vector of strings for CSVWriter compatibility. */
-#if CSV_EXCEPTIONS_ENABLED
         operator std::vector<std::string>() const {
             std::vector<std::string> result;
             result.reserve(this->size());
@@ -15853,11 +17314,8 @@ namespace csv {
             }
             return result;
         }
-#endif
 
         /** Convert to JSON. */
-
-#if CSV_EXCEPTIONS_ENABLED
         std::string to_json(const std::vector<std::string>& subset = {}) const {
             CSVError error;
             auto result = this->try_to_json(subset, error);
@@ -15876,7 +17334,6 @@ namespace csv {
         }
 
         /** Convert to JSON array. */
-
 #if CSV_EXCEPTIONS_ENABLED
         std::string to_json_array(const std::vector<std::string>& subset = {}) const {
             CSVError error;
@@ -16005,6 +17462,9 @@ namespace csv {
         bool can_mutate;
     };
 
+}
+
+namespace csv {
     namespace internals {
         namespace data_frame {
             // Owning key types need no additional lifetime handling or runtime work.
@@ -16069,7 +17529,9 @@ namespace csv {
             };
         }
     }
+}
 
+namespace csv {
     template<typename KeyType = std::string>
     class DataFrame {
     public:
@@ -16126,13 +17588,11 @@ namespace csv {
             this->init_unkeyed_from_reader(reader, error);
             internals::throw_dataframe_error(error);
         }
-#endif
 
         /** Construct an unkeyed DataFrame directly from a CSV file.
          *  By default, the delimiter and header are detected as for CSVReader.
          *  Pass a CSVFormat to configure parsing explicitly.
          */
-#if CSV_EXCEPTIONS_ENABLED
         explicit DataFrame(
             csv::string_view filename,
             CSVFormat format = CSVFormat::guess_csv()
@@ -16159,13 +17619,11 @@ namespace csv {
             this->init_from_reader(reader, options, error);
             internals::throw_dataframe_error(error);
         }
-#endif
 
         /** Construct a keyed DataFrame directly from a CSV file.
          *
          * @throws std::runtime_error if key column is empty or not found
          */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrame(
             csv::string_view filename,
             const DataFrameOptions& options,
@@ -16176,13 +17634,11 @@ namespace csv {
             this->init_from_reader(reader, options, error);
             internals::throw_dataframe_error(error);
         }
-#endif
 
         /** Construct a keyed DataFrame using a column name as the key.
          *
          * @throws std::runtime_error if key column is empty or not found
          */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrame(
             CSVReader& reader,
             const std::string& _key_column,
@@ -16195,13 +17651,11 @@ namespace csv {
                 .set_duplicate_key_policy(policy)
                 .set_throw_on_missing_key(throw_on_missing_key)
         ) {}
-#endif
 
         /** Construct a keyed DataFrame using a custom key function.
          *
          * @throws std::runtime_error if policy is THROW and duplicate keys are encountered
          */
-#if CSV_EXCEPTIONS_ENABLED
         template<
             typename KeyFunc,
             csv::enable_if_t<csv::is_invocable_returning<KeyFunc, KeyType, const CSVRow&>::value, int> = 0
@@ -16315,42 +17769,33 @@ namespace csv {
             this->try_insert_row(index, row, error);
             internals::throw_dataframe_error(error);
         }
-#endif
 
         /** Insert a new column with empty values.
          *  Materializes visible rows into fresh row storage and invalidates outstanding proxies.
          */
-#if CSV_EXCEPTIONS_ENABLED
         void insert_column(size_t index, const std::string& name) {
             this->insert_column(index, name, std::string());
         }
-#endif
 
         /** Insert a new column with a default value.
          *  Materializes visible rows into fresh row storage and invalidates outstanding proxies.
          *  Established row keys remain unchanged even when key-column values have been edited.
          */
-#if CSV_EXCEPTIONS_ENABLED
         void insert_column(size_t index, const std::string& name, const std::string& default_value) {
             CSVError error;
             this->try_insert_column(index, name, default_value, error);
             internals::throw_dataframe_error(error);
         }
-#endif
 
         /** Append a new column with empty values. */
-#if CSV_EXCEPTIONS_ENABLED
         void append_column(const std::string& name) {
             this->insert_column(this->n_cols(), name);
         }
-#endif
 
         /** Append a new column with a default value. */
-#if CSV_EXCEPTIONS_ENABLED
         void append_column(const std::string& name, const std::string& default_value) {
             this->insert_column(this->n_cols(), name, default_value);
         }
-#endif
 
         /** Build an unkeyed DataFrame containing rows whose corresponding mask entry is true.
          *
@@ -16358,7 +17803,6 @@ namespace csv {
          *  filtered document views that should avoid reparsing or rematerializing fields.
          *  Existing cell edits are copied; subsequent edits to either frame are independent.
          */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrame selected_rows(const std::vector<std::uint8_t>& include_rows) const {
             CSVError error;
             DataFrame result = this->try_selected_rows(include_rows, error);
@@ -16431,37 +17875,30 @@ namespace csv {
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /** Access a column view by position. */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameColumn<KeyType> column_view(size_t col_index) const {
             CSVError error;
             auto result = this->try_column_view(col_index, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /** Access a column view by name. */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameColumn<KeyType> column_view(const std::string& name) {
             CSVError error;
             auto result = this->try_column_view(name, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /** Access a column view by name. */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameColumn<KeyType> column_view(const std::string& name) const {
             CSVError error;
             auto result = this->try_column_view(name, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /**
          * Access a row by position with bounds checking.
@@ -16472,7 +17909,6 @@ namespace csv {
          *
          * @throws std::out_of_range if index is out of bounds
          */
-#if CSV_EXCEPTIONS_ENABLED
         template<typename K = KeyType,
             csv::enable_if_t<!std::is_integral<K>::value, int> = 0>
         DataFrameRow<KeyType> operator[](size_t i) {
@@ -16491,31 +17927,25 @@ namespace csv {
             return this->at(i);
         }
 
-#endif
-
         /**
          * Access a row by position with bounds checking.
          *
          * @throws std::out_of_range if index is out of bounds
          */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameRow<KeyType> at(size_t i) {
             CSVError error;
             auto result = this->try_at(i, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
-        
+
         /** Access a row by position with bounds checking (const version). */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameRow<KeyType> at(size_t i) const {
             CSVError error;
             auto result = this->try_at(i, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /**
          * Access a row by its key.
@@ -16524,38 +17954,32 @@ namespace csv {
          * @throws std::runtime_error if the DataFrame was not created with a key column
          * @throws std::out_of_range if the key is not found
          */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameRow<KeyType> operator[](const KeyType& key) {
             CSVError error;
             auto result = this->try_find(key, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /** Access a row by its key (const version). */
-#if CSV_EXCEPTIONS_ENABLED
         DataFrameRow<KeyType> operator[](const KeyType& key) const {
             CSVError error;
             auto result = this->try_find(key, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /**
          * Check if a key exists in the DataFrame.
          *
          * @throws std::runtime_error if the DataFrame was not created with a key column
          */
-#if CSV_EXCEPTIONS_ENABLED
         bool contains(const KeyType& key) const {
             CSVError error;
             const bool result = this->try_contains(key, error);
             internals::throw_dataframe_error(error);
             return result;
         }
-#endif
 
         /**
          * Extract all values from a column with type conversion.
@@ -16564,7 +17988,6 @@ namespace csv {
          * @tparam T Target type for conversion (default: std::string)
          * @throws std::out_of_range if column is not found
          */
-#if CSV_EXCEPTIONS_ENABLED
         template<typename T = std::string>
         std::vector<T> column(const std::string& name) const {
             CSVError error;
@@ -17152,7 +18575,9 @@ namespace csv {
         "DataFrame must remain compatible with csv::DelimWriter::write_rows()."
     );
 #endif
+}
 
+namespace csv {
     namespace internals {
         /**
          * streambuf adapter over csv::string_view with no data copy.
@@ -17241,7 +18666,9 @@ namespace csv {
             StringViewStreamBuf _buf;
         };
     }
+}
 
+namespace csv {
     /** Returned by the file inspection utilities. */
     struct CSVFileInfo {
         std::string filename;               /**< Filename */
@@ -17305,9 +18732,7 @@ namespace csv {
         internals::throw_error(error);
         return std::move(*reader);
     }
-#endif
 
-#if CSV_EXCEPTIONS_ENABLED
     /** Parses a CSV string with no headers. */
     inline CSVReader parse_no_header(csv::string_view in) {
         CSVFormat format;
@@ -17567,13 +18992,19 @@ namespace csv {
     }
 #endif
     ///@}
+}
 
+namespace csv {
     namespace internals {
         
 #if CSV_EXCEPTIONS_ENABLED
         
 #endif
-    
+    }
+}
+
+namespace csv {
+    namespace internals {
         inline char resolved_delimiter(const CSVFormat& format) noexcept {
             CSV_DEBUG_ASSERT(format.possible_delimiters.size() == 1);
             return format.possible_delimiters.front();
@@ -17582,9 +19013,6 @@ namespace csv {
 
 #if CSV_EXCEPTIONS_ENABLED
     
-#endif
-
-#if CSV_EXCEPTIONS_ENABLED
     inline char CSVFormat::get_delim() const {
         CSVError error;
         char value = 0;
@@ -17594,50 +19022,14 @@ namespace csv {
     }
 #endif
 
-    inline bool CSVFormat::try_get_delim(char& out, CSVError& error) const {
-        error.clear();
-        if (this->possible_delimiters.size() != 1) {
-            return internals::fail_static(error, CSVErrorCode::InvalidFormat,
-                this->possible_delimiters.empty() ? "At least one delimiter is required."
-                    : internals::ERROR_MULTIPLE_DELIMITERS);
-        }
-        out = this->possible_delimiters.front();
-        return true;
-    }
-
 #if CSV_EXCEPTIONS_ENABLED
     
 #endif
 
-    inline void CSVReader::open_file(csv::string_view filename, const CSVFormat& format) {
-#if defined(__EMSCRIPTEN__)
-        owned_stream.reset(new std::ifstream(std::string(filename), std::ios::binary));
-        if (!*owned_stream) {
-            internals::fail(error_, CSVErrorCode::OpenFailed,
-                internals::make_prefixed_message(internals::ERROR_CANNOT_OPEN_FILE, filename));
-            return;
-        }
-        init_from_stream(*owned_stream, format);
-#else
-        init_parser(std::unique_ptr<internals::parser::CSVParserDriverBase>(
-            new internals::parser::MmapParser(filename, format, col_names)));
-#endif
-    }
+}
 
-    inline std::unique_ptr<CSVReader> CSVReader::try_open(
-        std::unique_ptr<std::istream> source, CSVError& error, const CSVFormat& format) {
-        error.clear();
-        if (!source) {
-            internals::fail_static(error, CSVErrorCode::InvalidArgument, internals::ERROR_READER_NULL_STREAM);
-            return nullptr;
-        }
-        std::unique_ptr<CSVReader> reader(new CSVReader(format, initialize_tag{}));
-        reader->owned_stream = std::move(source);
-        reader->init_from_stream(*reader->owned_stream, format);
-        error = reader->error_;
-        return error ? nullptr : std::move(reader);
-    }
-
+namespace csv {
+    
 #ifdef _MSC_VER
 #pragma region Reading helpers
 #endif
@@ -17659,34 +19051,24 @@ namespace csv {
 #ifdef _MSC_VER
 #pragma region Reading helpers
 #endif
-    inline bool CSVReader::row_is_returnable(const CSVRow& candidate) {
-        // Any queued record proves that the previous source window made
-        // progress, even when policy filtering excludes the record.
-        this->_read_requested = false;
-
-        const auto policy = this->_format.variable_column_policy;
-        const size_t next_row_size = candidate.size();
-
-        if (policy == VariableColumnPolicy::KEEP_NON_EMPTY && next_row_size == 0) {
-            return false;
-        }
-
-        if (next_row_size != this->n_cols &&
-            (policy == VariableColumnPolicy::THROW || policy == VariableColumnPolicy::IGNORE_ROW)) {
-            if (policy == VariableColumnPolicy::THROW) {
-                if (candidate.size() < this->n_cols) {
-                    return internals::fail(error_, CSVErrorCode::RowLengthMismatch,
-                        internals::make_prefixed_message(internals::ERROR_ROW_TOO_SHORT, candidate.raw_str()));
+    
+    inline void CSVReader::finish_bound_read() {
+#if CSV_ENABLE_THREADS
+        if (active_queue_) {
+            read_scheduler_.join();
+            if (!error_) {
+                size_t offset = 0;
+                if (next_offset_(active_queue_.get(), offset)) {
+                    // Unread records still have their original bytes in the resident window.
+                    parser->resume_at_record(offset);
+                    read_scheduler_.clear_exception();
                 }
-
-                return internals::fail(error_, CSVErrorCode::RowLengthMismatch,
-                    internals::make_prefixed_message(internals::ERROR_ROW_TOO_LONG, candidate.raw_str()));
+                read_scheduler_.rethrow_exception_if_any();
             }
-
-            return false;
+            active_queue_.reset();
         }
-
-        return true;
+#endif
+        active_plan_.reset();
     }
 
 #ifdef _MSC_VER
@@ -17697,107 +19079,87 @@ namespace csv {
 #pragma region Worker reading methods
 #endif
 
-    /**
-     * Read a chunk of CSV data.
-     *
-     * @note This method may run on a worker thread or synchronously on the caller
-     *       thread when CSVFormat::threading(false) is active. Only one read_csv()
-     *       invocation should be active at a time.
-     *
-     * @see csv::internals::CSVReadScheduler
-     * @see CSVReader::read_row()
-     */
-    
 #if CSV_EXCEPTIONS_ENABLED
     
 #endif
 #ifdef _MSC_VER
 #pragma endregion Worker reading methods
 #endif
+}
 
+namespace csv {
 #if CSV_EXCEPTIONS_ENABLED
-    /** Return an iterator to the first row in the reader */
     
-    /** A placeholder for the imaginary past-the-end row in a CSV.
-     *  Attempting to dereference this iterator is undefined.
-     */
     CSV_CONST inline CSVReader::iterator CSVReader::end() const noexcept {
-        return CSVReader::iterator();
+        return {};
     }
-
-    /** Advance the iterator by one row. If this CSVReader has an
-     *  associated file, then the iterator will lazily pull more data from
-     *  that file until the end of file is reached.
-     *
-     *  @note This iterator does **not** block the thread responsible for parsing CSV.
-     *
-     */
-    
-    /** Post-increment iterator */
-    
 #endif
+}
 
+namespace csv {
     namespace internals {
         
     }
 
 #if CSV_EXCEPTIONS_ENABLED
-    inline CSVField CSVRow::operator[](size_t n) const {
-        if (n >= this->size()) throw std::runtime_error(internals::CSV_ERROR_INDEX_OUT_OF_BOUNDS);
-        return this->make_field(n, this->data);
-    }
+    
 #endif
-
+    
 #if CSV_EXCEPTIONS_ENABLED
     
 #endif
-    inline CSVField CSVRow::try_field(size_t index, CSVError& error) const {
-        error.clear();
-        if (index >= size()) {
-            internals::fail_static(error, CSVErrorCode::IndexOutOfBounds, internals::CSV_ERROR_INDEX_OUT_OF_BOUNDS);
-            return CSVField(csv::string_view());
-        }
-        return make_field(index, data);
-    }
 
-    inline CSVField CSVRow::try_field(csv::string_view name, CSVError& error) const {
-        error.clear();
-        const int index = data && data->col_names ? data->col_names->index_of(name) : CSV_NOT_FOUND;
-        if (index == CSV_NOT_FOUND) {
-            internals::fail(error, CSVErrorCode::ColumnNotFound,
-                internals::make_prefixed_message(internals::ERROR_COLUMN_NOT_FOUND, name));
-            return CSVField(csv::string_view());
-        }
-        return try_field(static_cast<size_t>(index), error);
-    }
+    inline bool CSVField::try_parse_decimal(long double& dVal, const char decimalSymbol) {
+        // If field has already been parsed to empty, no need to do it aagin:
+        if (this->value_.type == DataType::CSV_NULL)
+                    return false;
 
-    inline std::unordered_map<std::string, std::string> CSVRow::to_unordered_map_impl(
-        const std::vector<std::string>* subset, CSVError& error) const {
-        error.clear();
-        std::unordered_map<std::string, std::string> out;
-        if (!subset) {
-            if (!data || !data->col_names) return out;
-            const auto& names = get_col_names();
-            if (names.size() < size()) {
-                internals::fail_static(error, CSVErrorCode::IndexOutOfBounds, internals::ERROR_COLUMN_INDEX_OUT_OF_BOUNDS);
-                return out;
+        if (this->value_.type == DataType::UNKNOWN)
+            this->get_value();
+
+        if (this->value_.type == DataType::CSV_NULL)
+            return false;
+
+        if (this->value_.type == DataType::CSV_STRING || this->value_.type == DataType::CSV_DOUBLE) {
+            double parsed_value = 0;
+            if (!classify_scalar::parse_float(this->sv.data(), this->sv.data() + this->sv.size(), parsed_value, decimalSymbol)) {
+                if (this->value_.type == DataType::CSV_DOUBLE)
+                    this->value_.type = DataType::CSV_STRING;
+                return false;
             }
-            out.reserve(size());
-            for (size_t i = 0; i < size(); ++i) out[names[i]] = std::string(get_field(i));
-        } else {
-            out.reserve(subset->size());
-            for (const auto& name : *subset) {
-                auto field = try_field(name, error);
-                if (error) return out;
-                out[name] = std::string(field.get_sv());
-            }
+
+            this->value_.floating = parsed_value;
+            this->value_.type = DataType::CSV_DOUBLE;
         }
-        return out;
+
+        // Integral types are not affected by decimalSymbol and need not be parsed again
+
+        // Either we already had an integral type before, or we we just got any numeric type now.
+        if (this->value_.type >= DataType::CSV_INT8 && this->value_.type <= DataType::CSV_DOUBLE) {
+            dVal = this->numeric_value_as_long_double();
+            return true;
+        }
+
+        // CSV_NULL or CSV_STRING, not numeric
+        return false;
     }
 
-#if CSV_EXCEPTIONS_ENABLED
-    
-#endif
+    inline bool CSVField::try_parse_timestamp(std::uint64_t& out) const noexcept {
+        if (this->value_.type == DataType::UNKNOWN)
+            this->get_value();
+
+        if (this->value_.type == DataType::CSV_TIMESTAMP) {
+            out = this->value_.timestamp;
+            return true;
+        }
+
+        if (this->stores_integral() && this->value_.integer >= 0) {
+            out = static_cast<std::uint64_t>(this->value_.integer);
+            return true;
+        }
+
+        return false;
+    }
 
 #ifdef _MSC_VER
 #pragma region CSVRow Iterator
@@ -17811,7 +19173,9 @@ namespace csv {
 #ifdef _MSC_VER
 #pragma endregion CSVRow Iterator
 #endif
+}
 
+namespace csv {
 #if CSV_EXCEPTIONS_ENABLED
     
 #endif
@@ -17874,84 +19238,20 @@ namespace csv {
 
         return csv_dtypes;
     }
+}
 
+namespace csv {
     namespace internals {
         namespace parser {
 #if defined(__EMSCRIPTEN__)
         // Opens the file and delegates to the template overload to avoid duplicating the read/resize logic.
-        inline std::string get_csv_head_stream(csv::string_view filename, CSVError& error) {
-            error.clear();
-            std::ifstream infile(std::string(filename), std::ios::binary);
-            if (!infile.is_open()) {
-                fail(error, CSVErrorCode::OpenFailed, make_prefixed_message(ERROR_CANNOT_OPEN_FILE, filename));
-                return {};
-            }
-            return get_csv_head_stream(infile, error);
-        }
+        
 #endif
 
 #if !defined(__EMSCRIPTEN__)
-        inline std::pair<std::string, size_t> get_csv_head_mmap(csv::string_view filename, CSVError& failure) {
-            failure.clear();
-            const size_t bytes = CSV_HEAD_PREVIEW_SIZE;
-            std::error_code error;
-            auto mmap = mio::make_mmap_source(std::string(filename), 0, mio::map_entire_file, error);
-            if (error) {
-                // Native mapping APIs reject zero-length files. Confirm an empty,
-                // readable file before treating that failure as ordinary EOF.
-                std::ifstream input(std::string(filename), std::ios::binary | std::ios::ate);
-                if (input && input.tellg() == std::streampos(0)) return {};
-                fail(failure, CSVErrorCode::OpenFailed, make_prefixed_message(ERROR_CANNOT_OPEN_FILE, filename));
-                failure.system = error;
-                return {};
-            }
-            const size_t file_size = mmap.size();
-            const size_t length = std::min(file_size, bytes);
-            return { std::string(mmap.begin(), mmap.begin() + length), file_size };
-        }
+        
 #endif
 
-        }
-
-        inline size_t get_bom_skip(csv::string_view data, bool& utf8_bom, CSVError& error) {
-            error.clear();
-            utf8_bom = false;
-
-            if (data.size() >= 4) {
-                const unsigned char b0 = static_cast<unsigned char>(data[0]);
-                const unsigned char b1 = static_cast<unsigned char>(data[1]);
-                const unsigned char b2 = static_cast<unsigned char>(data[2]);
-                const unsigned char b3 = static_cast<unsigned char>(data[3]);
-
-                if ((b0 == 0xFF && b1 == 0xFE && b2 == 0x00 && b3 == 0x00)
-                    || (b0 == 0x00 && b1 == 0x00 && b2 == 0xFE && b3 == 0xFF)) {
-                    fail_static(error, CSVErrorCode::UnsupportedEncoding, ERROR_UNSUPPORTED_UTF32);
-                    return 0;
-                }
-            }
-
-            if (data.size() >= 3) {
-                const unsigned char b0 = static_cast<unsigned char>(data[0]);
-                const unsigned char b1 = static_cast<unsigned char>(data[1]);
-                const unsigned char b2 = static_cast<unsigned char>(data[2]);
-
-                if (b0 == 0xEF && b1 == 0xBB && b2 == 0xBF) {
-                    utf8_bom = true;
-                    return 3;
-                }
-            }
-
-            if (data.size() >= 2) {
-                const unsigned char b0 = static_cast<unsigned char>(data[0]);
-                const unsigned char b1 = static_cast<unsigned char>(data[1]);
-
-                if ((b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)) {
-                    fail_static(error, CSVErrorCode::UnsupportedEncoding, ERROR_UNSUPPORTED_UTF16);
-                    return 0;
-                }
-            }
-
-            return 0;
         }
 
         namespace parser {
@@ -17960,9 +19260,50 @@ namespace csv {
 #pragma region CSVParserDriverBase
 #endif
 
+        inline void CSVParserDriverBase::next(size_t bytes) {
+            read_window(bytes, [&](const CSVSourceWindow& window, size_t budget) {
+                return parse_orchestrator_->parse_window(window, budget, error_);
+            }, false);
+        }
+
+        template<class Parse>
+        bool CSVParserDriverBase::read_window(size_t bytes, const Parse& parse, bool retain_completed) {
+            const size_t budget = format.format.get_chunk_size();
+            // Increase a repeated short request to leave room for the unfinished record.
+            if (refill_window_ && bytes < budget && window_.bytes.size() >= bytes) bytes = budget;
+            while (!eof_ && !error_) {
+                const bool retained = !refill_window_;
+                if (!prepare_window(bytes)) return false;
+                const bool short_window = retained || window_.head || window_.staged_budget != 0;
+                const auto result = parse(window_, bytes);
+                if (error_) return false;
+                const bool produced = result.completed_row();
+                consume_window(result.complete_prefix_length, !produced || !retain_completed);
+                if (produced) return true;
+                if (!short_window && bytes < budget && result.complete_prefix_length == 0) return false;
+                if (!retry_incomplete_window(bytes, short_window, result.complete_prefix_length)) return false;
+            }
+            return false;
+        }
+
+#if CSV_ENABLE_THREADS
+        
+#endif
+
+#if CSV_ENABLE_THREADS
+        
+#endif
+
 #ifdef _MSC_VER
 #pragma endregion
 #endif
+        }
+    }
+}
+
+namespace csv {
+    namespace internals {
+        namespace parser {
         
         }
     }
@@ -17975,70 +19316,29 @@ namespace csv {
         
         inline MmapParser::~MmapParser() = default;
 
-        inline void MmapParser::next(size_t bytes = CSV_CHUNK_SIZE_DEFAULT) {
-            if (error_) return;
-            // CRITICAL SECTION: Chunk Transition Logic
-            // This function reads 10MB chunks and must correctly handle fields that span
-            // chunk boundaries. The 'remainder' calculation below ensures partial fields
-            // are preserved for the next chunk.
-            //
-            // Bug #280: Field corruption occurred here when chunk transitions incorrectly
-            // split multi-byte characters or field boundaries.
+        inline CSVSourceWindow MmapParser::load_window(CSVSourceWindow& remainder, size_t budget) {
+            CSVSourceWindow window;
+            window.offset = remainder.offset;
 
-            // Reuse the pre-read head buffer (if any) as the first chunk.
-            // This avoids re-reading the same bytes that were already consumed
-            // for delimiter/header guessing.
+            // The head is capped at 500KB. If it ends mid-record, the driver
+            // retries from the record boundary in a full window (issue #337).
             if (!head_.empty()) {
-                auto head_owner = std::make_shared<std::string>(std::move(head_));
-                const size_t length = head_owner->size();
-                this->mmap_pos += length;
-
-                const bool completed_row = this->finalize_loaded_chunk(*head_owner, head_owner, length, bytes);
-
-                // Issue #337: The head is capped at 500KB regardless of chunk_size,
-                // so it may end before the first row does. Only in that case fall
-                // through and map a full read window from the rewound position;
-                // otherwise return so construction doesn't parse an extra window
-                // (CSVReader::initial_read() keeps reading if the header row is
-                // still pending). Ask the parse result rather than comparing
-                // positions: a skipped UTF-8 BOM advances mmap_pos even when no
-                // row completed.
-                if (error_ || this->eof_ || completed_row) {
-                    return;
-                }
+                auto owner = std::make_shared<std::string>();
+                owner->swap(head_);
+                window.bytes = *owner;
+                window.owner = std::move(owner);
+                window.head = true;
+                window.exhausted = window.bytes.size() == source_size_;
+                return window;
             }
 
-            // Create memory map
-            const size_t offset = this->mmap_pos;
-            const size_t remaining = (offset < this->source_size_)
-                ? (this->source_size_ - offset)
-                : 0;
-            const size_t length = std::min(remaining, this->read_window_size(bytes));
-            if (length == 0) {
-                // No more data to read; mark EOF and end feed
-                // (Prevent exception on empty mmap as reported by #267)
-                this->eof_ = true;
-                this->end_feed();
-                return;
-            }
-
-            std::error_code error;
-            auto mmap = mio::make_mmap_source(this->_filename, offset, length, error);
-            if (error) {
-                fail(error_, CSVErrorCode::MappingFailed,
-                    make_mmap_failure_message(this->_filename, offset, length));
-                error_.system = error;
-                return;
-            }
-            auto mmap_owner = std::make_shared<mio::basic_mmap_source<char>>(std::move(mmap));
-            this->mmap_pos += length;
-
-            auto mmap_ptr = mmap_owner.get();
-
-            // Create string view
-            csv::string_view chunk(mmap_ptr->data(), mmap_ptr->length());
-            this->finalize_loaded_chunk(chunk, mmap_owner, length, bytes);
+            // Remap from the complete-prefix boundary so fields spanning
+            // windows are kept intact (issue #280). Bound views may still retain the old mapping.
+            remainder.bytes = {};
+            remainder.owner.reset();
+            return map_window(window.offset, budget, error_);
         }
+
         }
     }
 }

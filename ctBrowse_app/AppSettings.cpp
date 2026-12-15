@@ -96,16 +96,19 @@ namespace ctb::app
       return m_settings.default_collection_cmd_id;
    }
 
+
    void AppSettings::setStartupCollectionCmd(uint16_t cmd_id)
    {
       m_settings.default_collection_cmd_id = cmd_id;
       save();
    }
 
+
    auto AppSettings::isStartupSyncEnabled() const -> bool
    {
       return m_settings.sync_data_on_startup;
    }
+
 
    void AppSettings::setStartupSyncEnabled(bool enabled)
    {
@@ -113,16 +116,32 @@ namespace ctb::app
       save();
    }
 
+
    auto AppSettings::isAutoExportEnabled() const -> bool
    {
       return m_settings.run_export_after_sync;
    }
+
 
    void AppSettings::setAutoExportEnabled(bool enabled)
    {
       m_settings.run_export_after_sync = enabled;
       save();
    }
+
+   
+   auto AppSettings::isLabelDownloadEnabled() const -> bool
+   {
+      return m_settings.download_labels;
+   }
+   
+
+   void AppSettings::setLabelDownloadEnabled(bool enabled)
+   {
+      m_settings.download_labels = enabled;
+      save();
+   }
+
 
    auto AppSettings::getLabelCacheFolder() const -> const std::string&
    {
@@ -142,6 +161,54 @@ namespace ctb::app
          throw ctb::Error{ Error::Category::FileError, "The specified label folder '{}' does not exist and could not be created.",
                            folder_path };
 
+      m_settings.label_folder = fp.generic_string();
+      save();
+   }
+
+
+   auto AppSettings::getWebDataFolder() const -> const std::string&
+   {
+      return m_settings.web_client_data_folder;
+   }
+
+
+   void AppSettings::setWebDataFolder(std::string_view folder_path)
+   {
+      auto fp = fs::path{ folder_path };
+
+      if (!fs::exists(fp))
+      {
+         createFolderPath(fp);
+      }
+
+      if (!fs::exists(fp) or !fs::is_directory(fp))
+         throw ctb::Error{ Error::Category::FileError, "The specified label folder '{}' does not exist and could not be created.",
+                           folder_path };
+
+      m_settings.web_client_data_folder = fp.generic_string();
+      save();
+   }
+
+
+   auto AppSettings::getWebClientPath() const -> const std::string&
+   {
+      return m_settings.web_client_app_path;
+   }
+
+
+   void AppSettings::setWebClientPath(std::string_view app_path)
+   {
+      auto fp = fs::path{ app_path };
+
+      if (!fs::exists(fp))
+      {
+         createFolderPath(fp);
+      }
+
+      if (!fs::exists(fp) or !fs::is_regular_file(fp))
+         throw ctb::Error{ Error::Category::FileError, "The specified path {} is invalid.", app_path };
+
+      m_settings.web_client_data_folder = fp.generic_string();
       save();
    }
 

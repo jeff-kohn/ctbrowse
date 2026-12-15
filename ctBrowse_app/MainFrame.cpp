@@ -189,7 +189,7 @@ namespace ctb::app
          });
 
       // File menu handlers
-      Bind(wxEVT_MENU, &MainFrame::onMenuFilePreferences, this, CmdId::CMD_FILE_SETTINGS);
+      Bind(wxEVT_MENU, &MainFrame::onMenuFilePreferences, this, CmdId::CMD_FILE_PREFERENCES);
       Bind(wxEVT_MENU, &MainFrame::onMenuFileOpen, this, CmdId::CMD_FILE_OPEN);
       Bind(wxEVT_MENU, &MainFrame::onMenuFileSave, this, CmdId::CMD_FILE_SAVE);
       Bind(wxEVT_MENU, &MainFrame::onMenuFileSyncData, this, CmdId::CMD_FILE_DOWNLOAD_DATA);
@@ -276,9 +276,9 @@ namespace ctb::app
 
       auto* menu_file_preferences = new wxMenuItem{
          menu_file,
-         CmdId::CMD_FILE_SETTINGS,
-         constants::CMD_FILE_SETTINGS_LBL,
-         constants::CMD_FILE_SETTINGS_TIP,
+         CmdId::CMD_FILE_PREFERENCES,
+         constants::CMD_FILE_PREFERENCES_LBL,
+         constants::CMD_FILE_PREFERENCES_TIP,
          wxITEM_NORMAL
       };
       menu_file->Append(menu_file_preferences);
