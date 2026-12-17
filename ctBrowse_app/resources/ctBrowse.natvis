@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+   Debugger visualizers for ctBrowse.
+
+   This file is listed in ctBrowse_app's target_sources, so CMake passes it to the linker via /NATVIS and it gets
+   embedded in the PDB. No per-user "Documents\Visual Studio <ver>\Visualizers" install is needed.
+
+   These are tailored to our wxWidgets build configuration (see scripts/overlay_triplets/win-static.cmake):
+     - wxUSE_UNICODE_UTF8=ON    -> wxString::m_impl is std::string holding UTF-8
+     - wxUSE_STD_CONTAINERS=ON  -> wxArrayString derives from std::vector<wxString>, so the STL visualizer handles it
+                                   (intentionally no wxArrayString entry here)
+
+   The stock wxWidgets.natvis does not work for this configuration, because it selects the string format with
+   sizeof(m_impl[0]), which is a function call (std::string::operator[]) that natvis can't evaluate, and because its
+   wxArrayString entry targets the non-STL array layout.
+
+   The string accessors read MSVC STL internals directly (same small-string test the STL's own natvis uses), because
+   natvis expressions cannot call functions.
+-->
+<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+
+   <Type Name="wxString">
+      <Intrinsic Name="str" Expression="m_impl._Mypair._Myval2._Myres &lt; 16 ? &amp;m_impl._Mypair._Myval2._Bx._Buf[0] : m_impl._Mypair._Myval2._Bx._Ptr" />
+      <DisplayString>"{str(),s8b}"</DisplayString>
+      <StringView>str(),s8</StringView>
+      <Expand>
+         <Item Name="[size]" ExcludeView="simple">m_impl._Mypair._Myval2._Mysize</Item>
+         <Item Name="[impl]" ExcludeView="simple">m_impl</Item>
+      </Expand>
+   </Type>
+
+   <!--
+      wxFileName stores the path in pieces: volume ("C"), directory components, name, and extension. We render it
+      as a Windows path. Natvis has no string concatenation or loops, so the display is chosen by condition:
+      volume present/absent x dir count (0, 1, 2, 3+) x extension present/absent. 3+ dirs collapse to
+      first\...\last.
+   -->
+   <Type Name="wxFileName">
+      <Intrinsic Name="str" Expression="w-&gt;m_impl._Mypair._Myval2._Myres &lt; 16 ? &amp;w-&gt;m_impl._Mypair._Myval2._Bx._Buf[0] : w-&gt;m_impl._Mypair._Myval2._Bx._Ptr">
+         <Parameter Name="w" Type="const wxString*" />
+      </Intrinsic>
+      <Intrinsic Name="nd" Expression="m_dirs._Mypair._Myval2._Mylast - m_dirs._Mypair._Myval2._Myfirst" />
+      <Intrinsic Name="d" Expression="str(&amp;m_dirs._Mypair._Myval2._Myfirst[i])">
+         <Parameter Name="i" Type="int" />
+      </Intrinsic>
+      <Intrinsic Name="hv" Expression="m_volume.m_impl._Mypair._Myval2._Mysize != 0" />
+      <Intrinsic Name="he" Expression="m_hasExt" />
+
+      <!-- volume, with extension -->
+      <DisplayString Condition="hv() &amp;&amp; he() &amp;&amp; nd() == 0">{str(&amp;m_volume),s8b}:\{str(&amp;m_name),s8b}.{str(&amp;m_ext),s8b}</DisplayString>
+      <DisplayString Condition="hv() &amp;&amp; he() &amp;&amp; nd() == 1">{str(&amp;m_volume),s8b}:\{d(0),s8b}\{str(&amp;m_name),s8b}.{str(&amp;m_ext),s8b}</DisplayString>
+      <DisplayString Condition="hv() &amp;&amp; he() &amp;&amp; nd() == 2">{str(&amp;m_volume),s8b}:\{d(0),s8b}\{d(1),s8b}\{str(&amp;m_name),s8b}.{str(&amp;m_ext),s8b}</DisplayString>
+      <DisplayString Condition="hv() &amp;&amp; he()">{str(&amp;m_volume),s8b}:\{d(0),s8b}\...\{d(nd() - 1),s8b}\{str(&amp;m_name),s8b}.{str(&amp;m_ext),s8b}</DisplayString>
+
+      <!-- volume, no extension -->
+      <DisplayString Condition="hv() &amp;&amp; nd() == 0">{str(&amp;m_volume),s8b}:\{str(&amp;m_name),s8b}</DisplayString>
+      <DisplayString Condition="hv() &amp;&amp; nd() == 1">{str(&amp;m_volume),s8b}:\{d(0),s8b}\{str(&amp;m_name),s8b}</DisplayString>
+      <DisplayString Condition="hv() &amp;&amp; nd() == 2">{str(&amp;m_volume),s8b}:\{d(0),s8b}\{d(1),s8b}\{str(&amp;m_name),s8b}</DisplayString>
+      <DisplayString Condition="hv()">{str(&amp;m_volume),s8b}:\{d(0),s8b}\...\{d(nd() - 1),s8b}\{str(&amp;m_name),s8b}</DisplayString>
+
+      <!-- no volume, with extension -->
+      <DisplayString Condition="he() &amp;&amp; nd() == 0">{str(&amp;m_name),s8b}.{str(&amp;m_ext),s8b}</DisplayString>
+      <DisplayString Condition="he() &amp;&amp; nd() == 1">{d(0),s8b}\{str(&amp;m_name),s8b}.{str(&amp;m_ext),s8b}</DisplayString>
+      <DisplayString Condition="he() &amp;&amp; nd() == 2">{d(0),s8b}\{d(1),s8b}\{str(&amp;m_name),s8b}.{str(&amp;m_ext),s8b}</DisplayString>
+      <DisplayString Condition="he()">{d(0),s8b}\...\{d(nd() - 1),s8b}\{str(&amp;m_name),s8b}.{str(&amp;m_ext),s8b}</DisplayString>
+
+      <!-- no volume, no extension -->
+      <DisplayString Condition="nd() == 0">{str(&amp;m_name),s8b}</DisplayString>
+      <DisplayString Condition="nd() == 1">{d(0),s8b}\{str(&amp;m_name),s8b}</DisplayString>
+      <DisplayString Condition="nd() == 2">{d(0),s8b}\{d(1),s8b}\{str(&amp;m_name),s8b}</DisplayString>
+      <DisplayString>{d(0),s8b}\...\{d(nd() - 1),s8b}\{str(&amp;m_name),s8b}</DisplayString>
+
+      <Expand>
+         <Item Name="volume">m_volume</Item>
+         <Item Name="dirs">m_dirs</Item>
+         <Item Name="name">m_name</Item>
+         <Item Name="ext">m_ext</Item>
+         <Item Name="relative">m_relative</Item>
+         <Item Name="hasExt">m_hasExt</Item>
+      </Expand>
+   </Type>
+
+   <!-- The following are carried over from the stock wxWidgets.natvis (misc/msvc/wxWidgets.natvis). -->
+
+   <Type Name="wxPoint">
+      <DisplayString>{x}, {y}</DisplayString>
+   </Type>
+
+   <Type Name="wxSize">
+      <DisplayString>{x} × {y}</DisplayString>
+   </Type>
+
+   <Type Name="wxRect">
+      <DisplayString>{x}, {y} {width} × {height}</DisplayString>
+   </Type>
+
+   <Type Name="wxLongLong">
+      <DisplayString>{m_ll}</DisplayString>
+   </Type>
+
+   <Type Name="wxULongLong">
+      <DisplayString>{m_ll}</DisplayString>
+   </Type>
+
+   <Type Name="wxWindow">
+      <DisplayString>$(Type) HWND={m_hWnd,x}</DisplayString>
+   </Type>
+
+   <Type Name="wxWindowList">
+      <DisplayString>size={m_count}</DisplayString>
+      <Expand>
+         <Item Name="[size]">m_count</Item>
+         <LinkedListItems>
+            <Size>m_count</Size>
+            <HeadPointer>m_nodeFirst</HeadPointer>
+            <NextPointer>m_next</NextPointer>
+            <ValueNode>(wxWindow*)m_data</ValueNode>
+         </LinkedListItems>
+      </Expand>
+   </Type>
+
+</AutoVisualizer>

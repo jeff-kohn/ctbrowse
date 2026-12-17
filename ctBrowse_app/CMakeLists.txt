@@ -121,6 +121,7 @@ target_sources(${TARGET_NAME}
      "views/DatasetOptionsView.h"
      "views/DetailsViewMyCellar.h"
      "resources/ctBrowse.manifest"
+     "resources/ctBrowse.natvis"
      "resources/resource.rc"
      ${${PROJECT_NAME}_VERSION_RESOURCE}
  )

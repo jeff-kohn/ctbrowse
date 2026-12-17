@@ -10,6 +10,8 @@
 #include "App.h"
 #include "AppSettings.h"
 
+#include <ctb/model/CtDatasetMgr.h>
+
 #include <wx/dialog.h>
 
 #include <set>
@@ -34,11 +36,14 @@ namespace ctb::app
       void fillCollectionCombo(wxChoice& collection_combolist);
       void onApplyClicked(wxCommandEvent& event);
       void onApplyUpdateUI(wxUpdateUIEvent& event);
+      void onOkClicked(wxCommandEvent& event);
+      void onOkUpdateUI(wxUpdateUIEvent& event);
 
       auto TransferDataFromWindow() -> bool override;
       auto TransferDataToWindow() -> bool override;
+      auto Validate() -> bool override;
 
-      void applyChanges();
+      void savePreferences();
       void loadSavedPreferences();
 
       auto changesPending() const -> bool;
@@ -47,18 +52,18 @@ namespace ctb::app
       {
          uint16_t    default_collection_cmd_id{ CmdId::CMD_COLLECTION_MY_CELLAR };
          bool        download_labels{ true };
-         wxFileName  label_folder{};
+         wxString    label_folder{ wxGetApp().settings().getDataFolder(AppFolder::Labels) };
          bool        run_export_after_sync{ false };
          bool        sync_data_on_startup{ false };
-         wxFileName  web_client_data_folder{};
-         wxFileName  web_client_app_path{};
+         wxString    web_client_data_folder{ DatasetMgrOptions::DEFAULT_BROWSER_DATA_PATH };
+         wxString    web_client_app_path{};
 
          [[nodiscard]] auto operator<=>(const DataBindings&) const = default;
       };
 
-      DataBindings m_current_bindings{};
-      DataBindings m_saved_bindings{};
       wxChoice*    m_collection_combolist{};
+      DataBindings m_dialog_data{};
+      DataBindings m_saved_data{};
    };
 
 }   // namespace ctb::app

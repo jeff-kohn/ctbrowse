@@ -84,12 +84,6 @@ namespace ctb::app
          m_checklist_ctl->Append(wxEnumToString(prop), wxUIntToPtr(std::to_underlying(prop)));
       }
 
-      // radio group label and option buttons
-      //dlg_sizer->AddSpacer(SPACER_HEIGHT);
-      //auto choices = enum_names<DataSelection> | vws::transform(&wxFromSV) | rng::to<std::vector>();
-      //auto* radio_box_ctl = new wxRadioBox{ this, wxID_ANY, LBL_DATA_OPTIONS, wxDefaultPosition, wxDefaultSize, static_cast<int>(choices.size()), choices.data(), 0, wxRA_SPECIFY_COLS}; 
-      //dlg_sizer->Add(radio_box_ctl, wxSizerFlags{}.Expand().DoubleHorzBorder());
-
       // target path label
       auto* static_text = new wxStaticText(this, wxID_ANY, constants::LBL_TARGET_FILE_PATH);
       dlg_sizer->Add(static_text, wxSizerFlags{}.DoubleBorder(wxLEFT | wxTOP));

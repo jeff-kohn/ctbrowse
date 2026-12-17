@@ -68,7 +68,7 @@ namespace ctb::app
       auto* general_tab = new wxPanel(notebook, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
       notebook->AddPage(general_tab, "General");
       auto* general_tab_sizer = new wxBoxSizer(wxVERTICAL);
-      
+
       // default collection label and combo-list
       auto* default_collection_sizer = new wxBoxSizer(wxHORIZONTAL);
       auto* general_title            = new wxStaticText(general_tab, wxID_ANY, "Default Collection:");
@@ -82,17 +82,17 @@ namespace ctb::app
 
       // data sync on startup checkbox
       auto* sync_data_checkbox = new wxCheckBox(general_tab, wxID_ANY, "Automatically Sync Data Files on Startup");
-      sync_data_checkbox->SetValidator(wxGenericValidator{ &m_current_bindings.sync_data_on_startup });
+      sync_data_checkbox->SetValidator(wxGenericValidator{ &m_dialog_data.sync_data_on_startup });
       general_tab_sizer->Add(sync_data_checkbox, wxSizerFlags().Expand().Border(wxALL));
 
       // auto export on data sync checkbox
       auto* export_data_checkbox = new wxCheckBox(general_tab, wxID_ANY, "Automatically Run Export Jobs After Sync");
-      export_data_checkbox->SetValidator(wxGenericValidator{ &m_current_bindings.run_export_after_sync });
+      export_data_checkbox->SetValidator(wxGenericValidator{ &m_dialog_data.run_export_after_sync });
       general_tab_sizer->Add(export_data_checkbox, wxSizerFlags().Expand().Border(wxALL));
 
       // label downloads checkbox
       auto* download_labels_checkbox = new wxCheckBox(general_tab, wxID_ANY, "Enable Online Label Retrieval");
-      download_labels_checkbox->SetValidator(wxGenericValidator{ &m_current_bindings.download_labels });
+      download_labels_checkbox->SetValidator(wxGenericValidator{ &m_dialog_data.download_labels });
       general_tab_sizer->Add(download_labels_checkbox, wxSizerFlags().Expand().Border(wxALL));
       general_tab->SetSizerAndFit(general_tab_sizer);
 
@@ -101,40 +101,33 @@ namespace ctb::app
       notebook->AddPage(folder_locations_tab, "Folder Locations");
       auto* folder_locations_tab_sizer = new wxBoxSizer(wxVERTICAL);
 
-      // 2-column grid (label | picker) so the pickers line up regardless of label width. Column 1 grows with the dialog.
-      const auto grid_gap    = wxSizerFlags::GetDefaultBorder();
-      auto*      folder_grid = new wxFlexGridSizer(2, wxSize{ grid_gap, grid_gap });
-      folder_grid->AddGrowableCol(1);
-
       // Label Folder directory picker and label.
       auto* label_folder_static = new wxStaticText(folder_locations_tab, wxID_ANY, "Label Folder:");
-      folder_grid->Add(label_folder_static, wxSizerFlags().CenterVertical());
+      folder_locations_tab_sizer->Add(label_folder_static, wxSizerFlags{}.Border(wxTOP|wxLEFT|wxRIGHT));
 
       auto* label_folder_dir_picker = new wxDirPickerCtrl(folder_locations_tab, wxID_ANY, wxEmptyString, wxDirSelectorPromptStr,
                                                           wxDefaultPosition, wxDefaultSize, wxDIRP_USE_TEXTCTRL | wxDIRP_DIR_MUST_EXIST);
-      label_folder_dir_picker->GetTextCtrl()->SetValidator(wxGenericValidator{ &m_current_bindings.label_folder });
-      folder_grid->Add(label_folder_dir_picker, wxSizerFlags().Expand());
+      label_folder_dir_picker->GetTextCtrl()->SetValidator(wxGenericValidator{ &m_dialog_data.label_folder });
+      folder_locations_tab_sizer->Add(label_folder_dir_picker, wxSizerFlags().Expand().Border(wxBOTTOM | wxLEFT | wxRIGHT));
 
       // Web Profile Folder directory picker and label
       auto* web_profile_static = new wxStaticText(folder_locations_tab, wxID_ANY, "Web Data Folder:");
-      folder_grid->Add(web_profile_static, wxSizerFlags().CenterVertical());
+      folder_locations_tab_sizer->Add(web_profile_static, wxSizerFlags{}.Border(wxTOP | wxLEFT | wxRIGHT));
 
       auto* web_profile_dir_picker = new wxDirPickerCtrl(folder_locations_tab, wxID_ANY, wxEmptyString, wxDirSelectorPromptStr,
                                                          wxDefaultPosition, wxDefaultSize, wxDIRP_USE_TEXTCTRL | wxDIRP_DIR_MUST_EXIST);
-      web_profile_dir_picker->GetTextCtrl()->SetValidator(wxGenericValidator{ &m_current_bindings.web_client_data_folder });
-      folder_grid->Add(web_profile_dir_picker, wxSizerFlags().Expand());
+      web_profile_dir_picker->GetTextCtrl()->SetValidator(wxGenericValidator{ &m_dialog_data.web_client_data_folder });
+      folder_locations_tab_sizer->Add(web_profile_dir_picker, wxSizerFlags().Expand().Border(wxBOTTOM|wxLEFT|wxRIGHT));
 
       // Web Browser file picker and label
       auto* web_browser_static = new wxStaticText(folder_locations_tab, wxID_ANY, "Web Browser:");
-      folder_grid->Add(web_browser_static, wxSizerFlags().CenterVertical());
+      folder_locations_tab_sizer->Add(web_browser_static, wxSizerFlags{}.Border(wxTOP | wxLEFT | wxRIGHT));
 
       auto* web_browser_file_picker = new wxFilePickerCtrl(folder_locations_tab, wxID_ANY, wxEmptyString, wxFileSelectorPromptStr,
                                                            wxFileSelectorDefaultWildcardStr, wxDefaultPosition, wxDefaultSize,
                                                            wxFLP_USE_TEXTCTRL | wxFLP_OPEN | wxFLP_FILE_MUST_EXIST);
-      web_browser_file_picker->GetTextCtrl()->SetValidator(wxGenericValidator{ &m_current_bindings.web_client_app_path });
-      folder_grid->Add(web_browser_file_picker, wxSizerFlags().Expand());
-
-      folder_locations_tab_sizer->Add(folder_grid, wxSizerFlags().Expand().Border(wxALL));
+      web_browser_file_picker->GetTextCtrl()->SetValidator(wxGenericValidator{ &m_dialog_data.web_client_app_path });
+      folder_locations_tab_sizer->Add(web_browser_file_picker, wxSizerFlags().Expand().Border(wxBOTTOM | wxLEFT | wxRIGHT));
 
       folder_locations_tab->SetSizerAndFit(folder_locations_tab_sizer);
 
@@ -146,7 +139,9 @@ namespace ctb::app
 
       // Event bindings
       Bind(wxEVT_UPDATE_UI, &PreferencesDialog::onApplyUpdateUI, this, wxID_APPLY);
-      Bind(wxEVT_BUTTON,    &PreferencesDialog::onApplyClicked, this, wxID_APPLY);
+      Bind(wxEVT_BUTTON, &PreferencesDialog::onApplyClicked, this, wxID_APPLY);
+      Bind(wxEVT_UPDATE_UI, &PreferencesDialog::onOkUpdateUI, this, wxID_OK);
+      Bind(wxEVT_BUTTON, &PreferencesDialog::onOkClicked, this, wxID_OK);
    }
 
    void PreferencesDialog::fillCollectionCombo(wxChoice& collection_combolist)
@@ -160,12 +155,47 @@ namespace ctb::app
 
 
    void PreferencesDialog::onApplyClicked(wxCommandEvent& event)
-   {}
+   {
+      try
+      {
+         if (!Validate() || !TransferDataFromWindow()) return;
+
+         savePreferences();
+      }
+      catch (...)
+      {
+         wxGetApp().displayErrorMessage(packageError(), true);
+      }
+   }
 
 
    void PreferencesDialog::onApplyUpdateUI(wxUpdateUIEvent& event)
    {
-      event.Enable(changesPending() and Validate());
+      if (TransferDataFromWindow())
+         event.Enable(changesPending());
+   }
+
+
+   void PreferencesDialog::onOkClicked(wxCommandEvent& event)
+   {
+      try
+      {
+         if (!Validate() || !TransferDataFromWindow()) return;
+
+         savePreferences();
+         AcceptAndClose();
+      }
+      catch (...)
+      {
+         wxGetApp().displayErrorMessage(packageError(), true);
+      }
+   }
+
+
+   void PreferencesDialog::onOkUpdateUI(wxUpdateUIEvent& event)
+   {
+      TransferDataFromWindow();
+      event.Enable(changesPending());
    }
 
 
@@ -177,7 +207,7 @@ namespace ctb::app
       const int idx = m_collection_combolist->GetSelection();
       if (idx == wxNOT_FOUND) return false;
 
-      m_current_bindings.default_collection_cmd_id = collection_commands[static_cast<size_t>(idx)].first;
+      m_dialog_data.default_collection_cmd_id = collection_commands[static_cast<size_t>(idx)].first;
       return true;
    }
 
@@ -188,44 +218,62 @@ namespace ctb::app
 
       for (auto [idx, cmd] : vws::enumerate(collection_commands))
       {
-         if (cmd.first == m_current_bindings.default_collection_cmd_id)
-            m_collection_combolist->SetSelection(idx);
+         if (cmd.first == m_dialog_data.default_collection_cmd_id) m_collection_combolist->SetSelection(idx);
       }
       return true;
    }
 
 
-   void PreferencesDialog::applyChanges()
+   auto PreferencesDialog::Validate() -> bool
+   {
+      if (!wxDialog::Validate()) return false;
+
+      try
+      {
+         if (m_collection_combolist->GetSelection() == wxNOT_FOUND)
+            throw ctb::Error{ "Select a default collection to view when app is opened." };
+      }
+      catch (...)
+      {
+         wxGetApp().displayErrorMessage(packageError());
+         return false;
+      }
+      return true;
+   }
+
+
+   void PreferencesDialog::savePreferences()
    {
       auto& settings = wxGetApp().settings();
-      settings.setAutoExportEnabled(m_current_bindings.run_export_after_sync);
-      settings.setLabelCacheFolder(m_current_bindings.label_folder.GetLongPath().utf8_string());
-      settings.setLabelDownloadEnabled(m_current_bindings.download_labels);
-      settings.setStartupCollectionCmd(m_current_bindings.default_collection_cmd_id);
-      settings.setStartupSyncEnabled(m_current_bindings.sync_data_on_startup);
-      settings.setWebClientPath(m_current_bindings.web_client_app_path.GetLongPath().utf8_string());
-      settings.setWebDataFolder(m_current_bindings.web_client_data_folder.GetLongPath().utf8_string());
-      m_saved_bindings = m_current_bindings;
+      settings.setAutoExportEnabled(m_dialog_data.run_export_after_sync);
+      settings.setDataFolder(AppFolder::Labels, m_dialog_data.label_folder.utf8_string());
+      settings.setLabelDownloadEnabled(m_dialog_data.download_labels);
+      settings.setStartupCollectionCmd(m_dialog_data.default_collection_cmd_id);
+      settings.setStartupSyncEnabled(m_dialog_data.sync_data_on_startup);
+      settings.setWebClientPath(m_dialog_data.web_client_app_path.utf8_string());
+      settings.setWebDataFolder(m_dialog_data.web_client_data_folder.utf8_string());
+      m_saved_data = m_dialog_data;
    }
+
 
    void PreferencesDialog::loadSavedPreferences()
    {
-      auto& settings = wxGetApp().settings();
-      m_saved_bindings.default_collection_cmd_id = settings.getStartupCollectionCmd();
-      m_saved_bindings.download_labels           = settings.isLabelDownloadEnabled();
-      m_saved_bindings.label_folder              = settings.getLabelCacheFolder();
-      m_saved_bindings.run_export_after_sync     = settings.isAutoExportEnabled();
-      m_saved_bindings.sync_data_on_startup      = settings.isStartupSyncEnabled();
-      m_saved_bindings.web_client_app_path       = settings.getWebClientPath();
-      m_saved_bindings.web_client_data_folder    = settings.getWebDataFolder();
+      auto& settings                         = wxGetApp().settings();
+      m_saved_data.default_collection_cmd_id = settings.getStartupCollectionCmd();
+      m_saved_data.download_labels           = settings.isLabelDownloadEnabled();
+      m_saved_data.label_folder              = settings.getDataFolder(AppFolder::Labels);
+      m_saved_data.run_export_after_sync     = settings.isAutoExportEnabled();
+      m_saved_data.sync_data_on_startup      = settings.isStartupSyncEnabled();
+      m_saved_data.web_client_app_path       = settings.getWebClientPath();
+      m_saved_data.web_client_data_folder    = settings.getWebDataFolder();
 
-      m_current_bindings = m_saved_bindings;
+      m_dialog_data = m_saved_data;
    }
 
 
    auto PreferencesDialog::changesPending() const -> bool
    {
-      return m_current_bindings != m_saved_bindings;
+      return m_dialog_data != m_saved_data;
    }
 
 

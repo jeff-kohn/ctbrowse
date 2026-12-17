@@ -90,6 +90,24 @@ namespace ctb::app
       return path;
    }
 
+   void AppSettings::setDataFolder(AppFolder folder, std::string folder_path)
+   {
+      tryExpandEnvironmentVars(folder_path);
+      auto fp = fs::path{ folder_path };
+      auto folder_name = enum_to_string(folder);
+
+      if (!fs::exists(fp))
+      {
+         createFolderPath(fp);
+      }
+
+      if (!fs::exists(fp) or !fs::is_directory(fp))
+         throw ctb::Error{ Error::Category::FileError, "The specified label folder '{}' does not exist and could not be created.",
+                           folder_path };
+      // save to config store for now, these settings haven't been migrated to json yet.
+      getConfig(constants::CONFIG_PATH_DATA_FOLDERS)->Write(wxFromSV(folder_name), wxFromSV(folder_path));
+   }
+
 
    auto AppSettings::getStartupCollectionCmd() const -> uint16_t
    {
@@ -143,37 +161,15 @@ namespace ctb::app
    }
 
 
-   auto AppSettings::getLabelCacheFolder() const -> const std::string&
-   {
-      return m_settings.label_folder;
-   }
-
-   void AppSettings::setLabelCacheFolder(std::string_view folder_path)
-   {
-      auto fp = fs::path{ folder_path };
-
-      if (!fs::exists(fp))
-      {
-         createFolderPath(fp);
-      }
-
-      if (!fs::exists(fp) or !fs::is_directory(fp))
-         throw ctb::Error{ Error::Category::FileError, "The specified label folder '{}' does not exist and could not be created.",
-                           folder_path };
-
-      m_settings.label_folder = fp.generic_string();
-      save();
-   }
-
-
    auto AppSettings::getWebDataFolder() const -> const std::string&
    {
       return m_settings.web_client_data_folder;
    }
 
 
-   void AppSettings::setWebDataFolder(std::string_view folder_path)
+   void AppSettings::setWebDataFolder(std::string folder_path)
    {
+      tryExpandEnvironmentVars(folder_path);
       auto fp = fs::path{ folder_path };
 
       if (!fs::exists(fp))
@@ -196,19 +192,15 @@ namespace ctb::app
    }
 
 
-   void AppSettings::setWebClientPath(std::string_view app_path)
+   void AppSettings::setWebClientPath(std::string app_path)
    {
+      tryExpandEnvironmentVars(app_path);
       auto fp = fs::path{ app_path };
-
-      if (!fs::exists(fp))
-      {
-         createFolderPath(fp);
-      }
 
       if (!fs::exists(fp) or !fs::is_regular_file(fp))
          throw ctb::Error{ Error::Category::FileError, "The specified path {} is invalid.", app_path };
 
-      m_settings.web_client_data_folder = fp.generic_string();
+      m_settings.web_client_app_path = fp.generic_string();
       save();
    }
 

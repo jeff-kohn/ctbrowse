@@ -115,6 +115,9 @@ namespace ctb::constants
    inline constexpr const char* FMT_STATUS_TABLE_DOWNLOADING        = "Downloading file '{}'...";
    inline constexpr const char* FMT_TITLE_TYPED_ERROR               = "{} Error";
    inline constexpr const char* FMT_EXPORT_DATASET_TITLE            = "Export Dataset '{}'";
+   inline constexpr const char* FMT_DEFAULT_BROWSER_DATA_PATH       = R"(%LOCALAPPDATA%\{}\WebView)";
+   inline constexpr const char* DEFAULT_BROWSER_EXE_PATH            = R"(%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe)";
+   
                                                                     
    inline constexpr const char* INFO_MSG_NO_MATCHING_ROWS           = "No rows matched the search text.";
    inline constexpr const char* ERROR_USER_CANCELED                 = "User canceled operation.";

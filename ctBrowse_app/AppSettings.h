@@ -36,7 +36,7 @@ namespace ctb::app
       CMD_COLLECTION_CONSUMED,
       CMD_COLLECTION_PRIVATE_NOTES,
       CMD_COLLECTION_PURCHASED_WINE,
-      CMD_COLLECTION_READY_TO_DRINK,
+     CMD_COLLECTION_READY_TO_DRINK,
       CMD_COLLECTION_TAGGED_WINES,
       CMD_COLLECTION_TASTING_NOTES,
       CMD_ONLINE_WINE_DETAILS,
@@ -69,8 +69,13 @@ namespace ctb::app
 
       AppSettings(std::string data_folder, std::string log_folder);
 
-      /// @brief  returns the folder(s) where the application stores data files. See AppFolder enum for folder list.
+      /// @brief  returns the folder where the application stores data files of a given type. See AppFolder enum for supported folders.
       auto getDataFolder(AppFolder folder) const noexcept -> std::string;
+
+      /// @brief sets the folder where the application stores data files of a given type. See AppFolder enum for supported folders.
+      ///
+      /// Note that change a data folder's location does NOT migrate any existing data!!!
+      void setDataFolder(AppFolder folder, std::string folder_path);
 
       /// @brief gets/set the default collection to open on app startup
       auto getStartupCollectionCmd() const -> uint16_t;
@@ -88,25 +93,18 @@ namespace ctb::app
       auto isLabelDownloadEnabled() const -> bool;
       void setLabelDownloadEnabled(bool enabled);
 
-      /// @brief get/set the folder where labels are stored. Note that changing this does NOT
-      /// migrate any existing files, this is just a settings class. If set() is called for non-existent path
-      /// and attempt will be made to create the folder, if unsuccessful an exception will be thrown.
-      auto getLabelCacheFolder() const -> const std::string&;
-      void setLabelCacheFolder(std::string_view folder_path);
-
-
-      /// @brief get/set the folder where the web browser for label downloads will be stored. Note that changing this does NOT
+      /// @brief get/set the folder where the web browser for label downloads will be store profile/cache data. Note that changing this does NOT
       /// migrate any existing files, this is just a settings class. If set() is called for non-existent path
       /// and attempt will be made to create the folder, if unsuccessful an exception will be thrown.
       auto getWebDataFolder() const -> const std::string&;
-      void setWebDataFolder(std::string_view folder_path);
+      void setWebDataFolder(std::string folder_path);
 
       
       /// @brief get/set the folder where the web browser for label downloads will be stored. Note that changing this does NOT
       /// migrate any existing files, this is just a settings class. If set() is called for non-existent path
-      /// and attempt will be made to create the folder, if unsuccessful an exception will be thrown.
+      /// an attempt will be made to create the folder, if unsuccessful an exception will be thrown.
       auto getWebClientPath() const -> const std::string&;
-      void setWebClientPath(std::string_view app_path);
+      void setWebClientPath(std::string app_path);
 
 
       /// @brief get the list of tables that should be synchronized by default
@@ -141,10 +139,10 @@ namespace ctb::app
          TableIdVec  default_sync_tables{ TableId::List, TableId::Inventory, TableId::Availability, TableId::Pending, TableId::Notes };
          bool        download_labels{ true };
          std::string label_folder{};
-         bool        run_export_after_sync{ true };
+         bool        run_export_after_sync{ false };
          bool        sync_data_on_startup{ false };
-         std::string web_client_data_folder{};
-         std::string web_client_app_path{};
+         std::string web_client_data_folder{ ctb::format(constants::FMT_DEFAULT_BROWSER_DATA_PATH, constants::APP_NAME_LONG) };
+         std::string web_client_app_path{ constants::DEFAULT_BROWSER_EXE_PATH };
       };
 
       std::string m_user_data_folder{};
