@@ -48,13 +48,12 @@ namespace ctb
       /// @param callback -
       void getAsync(std::string_view url, const HttpHeaders& headers, HttpResultCallback callback);
 
-      /// @brief Download a Table CSV file from CellarTracker.com via async HTTP
+      /// @brief Download a Table CSV file from CellarTracker.com via async HTTP callback
       /// @param table - the table to download
       /// @param cred  - credentials to use
       /// @param callback - callback to receive the result when it's ready. Will be called from background
       ///                   asio io_context thread.
       void downloadTable(TableId table, const CredentialWrapper& cred, HttpResultCallback callback);
-
 
       ~HttpDownloader();
       HttpDownloader(HttpDownloader&&)                = default;

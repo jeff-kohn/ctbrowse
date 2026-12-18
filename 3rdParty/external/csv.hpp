@@ -1,6 +1,6 @@
 #pragma once
 /*
-CSV for C++, version 5.10.0
+CSV for C++, version 5.10.1
 https://github.com/vincentlaucsb/csv-parser
 
 Advanced usage and API reference: https://vincentlaucsb.github.io/csv-parser/
@@ -5534,6 +5534,10 @@ namespace csv {
             }
             void expect(size_t width) noexcept { expected_ = width; }
             const RawCSVDataPtr& owner() const noexcept { return block_; }
+            /** Writable bytes from a pointer returned by prepare() to the block end. */
+            CSV_FORCE_INLINE size_t room(const char* at) const noexcept {
+                return static_cast<size_t>(end_ - at);
+            }
             CSV_FORCE_INLINE char* prepare(size_t i, size_t length) {
                 if (i == 0) return start(length);
                 if (i >= reserved_ || static_cast<size_t>(end_ - next_) < length)
@@ -7558,6 +7562,12 @@ namespace csv {
                 if (!out) return;
                 size_t n = value.size();
                 if (doubled) n = compact_doubled_quotes(value, out, *flags_);
+                else if (n <= 32 && arena_.room(out) >= 32
+                    && static_cast<size_t>(input_.data() + input_.size() - value.data()) >= 32) {
+                    // A fixed-size copy avoids a library call for short fields.
+                    // Both buffers hold 32 bytes here; only n bytes are committed.
+                    std::memcpy(out, value.data(), 32);
+                }
                 else if (n) std::memcpy(out, value.data(), n);
                 arena_.commit(column, n);
             }
