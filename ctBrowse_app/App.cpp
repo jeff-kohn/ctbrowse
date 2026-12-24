@@ -18,6 +18,7 @@
 #include <wx/xrc/xmlres.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <future>
 
@@ -92,8 +93,42 @@ namespace ctb::app
    int App::OnExit()
    {
       log::warn("App shutting down.");
+
+      // Background threads log, so drain all async work before shutting down logging. Never let this throw out of OnExit.
+      bool clean_shutdown = false;
+      try
+      {
+         clean_shutdown = m_dataset_mgr->waitForShutdown();
+      }
+      catch (...)
+      {
+         log::exception(packageError());
+      }
+
+      if (!clean_shutdown)
+      {
+         log::error("Background operations didn't finish in time (e.g. a stalled network request); exiting immediately.");
+      }
+
       log::flush();
       log::shutdown();
+
+      // spdlog::shutdown() leaves a null default logger, and any later log call (e.g. from a destructor or a late websocket
+      // callback) would dereference it. Install a synchronous logger with no sinks so those calls do nothing instead.
+      log::set_default_logger(std::make_shared<log::logger>("null"));
+
+      if (!clean_shutdown)
+      {
+         // Abandoned async operations still reference objects that normal teardown would destroy (and would complete into
+         // them later), so skip destructors entirely. Save settings first, since the global wxConfig is normally only
+         // flushed when wx deletes it during cleanup. The OS reclaims everything else, and closing our job object handle
+         // terminates the headless browser.
+         if (auto* config = wxConfigBase::Get(false))
+         {
+            config->Flush();
+         }
+         std::quick_exit(EXIT_FAILURE);
+      }
 
 #ifdef _DEBUG
       // to prevent the tzdb allocations from being reported as memory leaks
@@ -161,7 +196,7 @@ namespace ctb::app
                {
                   // NOLINTNEXTLINE [cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers]
                   std::this_thread::sleep_for(1000ms);
-                  m_dataset_mgr->checkBrowserLoginAsync(std::move(*cred),
+                  m_dataset_mgr->asyncCheckBrowserLogin(std::move(*cred),
                                                         [](LoginResult result)
                                                         {
                                                            if (result && result->first)

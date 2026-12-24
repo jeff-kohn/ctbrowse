@@ -7,11 +7,11 @@
 
 #include "async/HttpDownloader.h"
 #include "async/IoManager.h"
-#include "async/senders.h"
-#include <exec/async_scope.hpp>
+#include "async/pipeline_steps.h"
+#include "async/TaskScope.h"
 #include <exec/static_thread_pool.hpp>
 
-namespace ctb
+namespace ctb::async
 {
 
    /// @brief private implementation class for the async operations supported by CtDatasetMgr
@@ -20,6 +20,13 @@ namespace ctb
    public:
       static constexpr uint32_t NUM_CPU_THREADS = 2;
       static constexpr uint32_t NUM_IO_THREADS  = 1;
+
+      /// @brief timeout used by the destructor if waitForShutdown() wasn't called explicitly
+      static constexpr auto DEFAULT_SHUTDOWN_TIMEOUT = std::chrono::milliseconds{ 5000 };
+
+      /// @brief minimum time the io thread gets to finish outstanding work during waitForShutdown(), even if the drain
+      ///        steps used up the rest of the timeout
+      static constexpr auto MIN_IO_SHUTDOWN_GRACE = std::chrono::milliseconds{ 250 };
 
 
       /// @brief Specify the location for table files.
@@ -41,16 +48,16 @@ namespace ctb
 
 
       /// @brief download a table file from CT website
-      void downloadTableAsync(TableId table_id, const CredentialWrapper& cred, TableResultCallback notify_callback);
+      void asyncDownloadTable(TableId table_id, const CredentialWrapper& cred, TableResultCallback notify_callback);
 
 
       /// @brief download a label image from CT website
-      void retrieveLabelImageAsync(uint64_t wine_id, ImageResultCallback result_callback);
+      void asyncRetrieveLabelImage(uint64_t wine_id, ImageResultCallback result_callback);
 
 
       /// @brief Navigates to CT.com and logs in with the supplied credentials if browser isn't already logged into CT
       /// @param cred - creds to use
-      void checkBrowserLoginAsync(CredentialWrapper cred, LoginResultCallback result_callback);
+      void asyncCheckBrowserLogin(CredentialWrapper cred, LoginResultCallback result_callback);
 
 
       /// @brief Sender that can be used to safely notify an async caller about an error during the operation
@@ -59,7 +66,7 @@ namespace ctb
       template<typename CallbackT>
       auto safeErrorCallback(CallbackT&& callback, std::exception_ptr ep) noexcept
       {
-         return ctb::senders::safeErrorCallback(m_cpu_pool.get_scheduler(), std::forward<CallbackT>(callback), move(ep));
+         return ctb::async::safeErrorCallback(m_cpu_pool.get_scheduler(), std::forward<CallbackT>(callback), move(ep));
       }
 
 
@@ -76,10 +83,13 @@ namespace ctb
       bool shutdownRequested() const;
 
 
-      /// @brief synchronous method to wait for shutdown to complete.Will return immediately
-      ///        if shutdown is already completed or not initiated
-      /// @return - true if shutdown is complete, false if shutdown was not yet initiated
-      bool waitForShutdown();
+      /// @brief requests shutdown (if not already requested), blocks until all in-flight async work has finished, then
+      ///        joins the io thread. Gives up waiting when the timeout elapses.
+      ///
+      /// Call from the UI thread during app exit, before tearing down shared infrastructure like logging. Only does
+      /// the work once; later calls return immediately. No async operations can be started afterward.
+      /// @return - true if everything finished cleanly, false if anything timed out.
+      bool waitForShutdown(std::chrono::milliseconds timeout);
 
       DatasetMgrAsyncImpl() = default;
       ~DatasetMgrAsyncImpl() noexcept;
@@ -92,17 +102,16 @@ namespace ctb
       // ordering is important here not only for initialization but also teardown
       IoManager                m_io_pool{};
       exec::static_thread_pool m_cpu_pool{ NUM_CPU_THREADS };
-      exec::async_scope        m_job_scope{};
+      async::TaskScope         m_job_scope{};
       CellarTrackerBrowser     m_browser{ m_io_pool.get_context() };
       HttpDownloader           m_http_client{ m_io_pool.get_executor() };
       std::string              m_label_folder{ ctb::format("{}/Labels", constants::CURRENT_DIRECTORY) };
       std::string              m_table_folder{ constants::CURRENT_DIRECTORY };
+      bool                     m_shutdown_complete{ false };   // UI thread only: set once waitForShutdown() has run
 
       /// @brief Get the file contents for the specified wine label.
       exec::task<ImageFileContents> sndGetLabelImage(uint64_t wine_id) noexcept(false);
-
-      void throwIfShuttingDown() noexcept(false);
    };
 
-}   // namespace ctb
+}   // namespace ctb::async
 

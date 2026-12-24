@@ -76,6 +76,13 @@ New targets should use the helpers in `cmake/create_targets.cmake` (`create_lib_
   - Members: `m_` prefix
   - Constants: `UPPER_SNAKE`
   - Interfaces: `I` prefix
+  - Asynchronous functions use a prefix that says how the result is delivered:
+    - `snd`: returns a stdexec sender (lazy; nothing happens until it's connected and started), e.g. `sndReadFile`
+    - `coro`: returns an `asio::awaitable` that must be `co_await`ed inside an asio coroutine, e.g. `coroNavigate`
+    - `async`: starts immediately; the result is delivered to a callback or asio completion token, e.g. `asyncDownloadTable`
+    - `post`: fire-and-forget on the io thread with no result, e.g. `postCommand`, `postCoro`
+    - `sync`: blocks the caller, e.g. `syncWaitFor`
+- Code in `ctBrowse_lib/async/` lives in namespace `ctb::async`. Generic asio/stdexec glue belongs in `async/asio_bridge.h`, `async/stdexec_helpers.h` and `async/TaskScope.h`, not in domain classes.
 - Prefer trailing return types (`auto f() -> T`) and `[[nodiscard]]` on getters. Headers use `#pragma once` and a Doxygen file banner (`@file`, `@brief`, `@copyright`), with `///` Doxygen comments on declarations.
 - Include library headers as `"ctb/..."`.
 - `std::format`-style formatting goes through `ctb::format`, which uses fmt. Enum-to-string conversion uses enchantum (`enum_to_string`).

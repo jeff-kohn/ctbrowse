@@ -11,6 +11,8 @@
 
 #include <charconv>
 #include <optional>
+#include <type_traits>
+#include <utility>
 #include <variant>
 
 namespace ctb
@@ -24,6 +26,34 @@ namespace ctb
       using Ts::operator()...;
    };
    template<class... Ts> Overloaded(Ts...) -> Overloaded<Ts...>;
+
+
+   /// @brief runs a callable when this object goes out of scope, including during exception unwinding (and, in a
+   ///        coroutine, when the coroutine frame is destroyed).
+   ///
+   /// The callable must be noexcept, since it runs from a destructor.
+   /// Usage: ScopeExit cleanup{ [&]() noexcept { ... } };
+   template<typename FuncT>
+      requires std::is_nothrow_invocable_v<FuncT&>
+   class ScopeExit
+   {
+   public:
+      explicit ScopeExit(FuncT func) noexcept(std::is_nothrow_move_constructible_v<FuncT>) : m_func{ std::move(func) }
+      {}
+
+      ~ScopeExit() noexcept
+      {
+         m_func();
+      }
+
+      ScopeExit(const ScopeExit&)            = delete;
+      ScopeExit(ScopeExit&&)                 = delete;
+      ScopeExit& operator=(const ScopeExit&) = delete;
+      ScopeExit& operator=(ScopeExit&&)      = delete;
+
+   private:
+      FuncT m_func;
+   };
 
 
    /// @brief  user-friendly version of from_chars that works with string_view and string

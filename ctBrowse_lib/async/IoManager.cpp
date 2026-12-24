@@ -1,7 +1,9 @@
 #include "IoManager.h"
 
+#include <fmt/chrono.h>
 
-namespace ctb
+
+namespace ctb::async
 {
 
    asio::any_io_executor IoManager::get_executor() const
@@ -49,17 +51,43 @@ namespace ctb
       }
    }
 
-   IoManager::~IoManager()
+   bool IoManager::shutdown(std::chrono::milliseconds timeout) noexcept
    {
       try
       {
+         if (!m_thread.joinable()) return true;   // already shut down
+
+         if (std::this_thread::get_id() == m_thread.get_id())
+         {
+            SPDLOG_DEBUG("IoManager::shutdown called from the io thread, which can't join itself.");
+            return false;
+         }
+
+         // Let run() return on its own once outstanding work completes, so pending handlers run instead of being abandoned.
          m_work_guard.reset();
-         if (m_ctx and !m_ctx->stopped()) m_ctx->stop();
+
+         bool finished_cleanly = true;
+         if (m_thread_finished_future.wait_for(timeout) != std::future_status::ready)
+         {
+            log::warn("IoManager: io thread still had outstanding work after {}, stopping io_context.", timeout);
+            m_ctx->stop();
+            finished_cleanly = false;
+         }
+
+         m_thread.join();
+         return finished_cleanly;
       }
-      catch (...) // NOLINT
+      catch (...)
       {
-         SPDLOG_DEBUG("IoManager destructor caught an unhandled exception from asio: {}", packageError().formattedMessage());
+         SPDLOG_DEBUG("IoManager::shutdown caught an exception: {}", packageError().formattedMessage());
+         return false;
       }
    }
 
-}   // namespace ctb
+
+   IoManager::~IoManager()
+   {
+      shutdown(DEFAULT_SHUTDOWN_TIMEOUT);
+   }
+
+}   // namespace ctb::async

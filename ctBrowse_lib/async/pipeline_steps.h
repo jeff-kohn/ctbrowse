@@ -1,38 +1,30 @@
+/*********************************************************************
+ * @file       pipeline_steps.h
+ *
+ * @brief      Domain-specific building blocks for the CellarTracker async pipelines (HTTP response validation, table
+ *             conversion, label files, result callbacks).
+ *
+ * @copyright  Copyright © 2025 Jeff Kohn. All rights reserved.
+ *********************************************************************/
 #pragma once
-#include "HttpDownloader.h"
+
+#include "async/HttpDownloader.h"
+#include "async/asio_bridge.h"
+#include "async/stdexec_helpers.h"
 #include "ctb/ctb.h"
 #include "ctb/utility.h"
 #include "ctb/utility_http.h"
 
-#include <asio/buffer.hpp>
-#include <asio/write.hpp>
-#include <exec/asio/asio_thread_pool.hpp>
-#include <exec/asio/use_sender.hpp>
-#include <exec/start_detached.hpp>
-#include <exec/task.hpp>
 #include <stdexec/execution.hpp>
 
-namespace ctb::senders
+#include <exception>
+#include <expected>
+#include <string>
+#include <utility>
+
+
+namespace ctb::async
 {
-
-   // keep namespace pollution out of our expressions, especially since stdexec will probably become std::exec
-   using asio::use_awaitable;
-   using exec::start_detached;
-   using exec::asio::use_sender;
-   using std::move;
-   using stdexec::continues_on;
-   using stdexec::inplace_stop_source;
-   using stdexec::inplace_stop_token;
-   using stdexec::just;
-   using stdexec::let_error;
-   using stdexec::let_stopped;
-   using stdexec::let_value;
-   using stdexec::starts_on;
-   using stdexec::stopped_as_error;
-   using stdexec::then;
-   using stdexec::upon_error;
-   using stdexec::write_env;
-
 
    /// @brief checks an CellarTracker HTTP response for errors and throws them as Error exceptions
    /// @return the response object from the HttpResult if validation passed
@@ -106,31 +98,22 @@ namespace ctb::senders
    }
 
 
-   /// @brief Creates a Sender that that will run on the the specified scheduler and calls the supplied callback
-   ///        without allowing exceptions to escape.
+   /// @brief Sender that reports an error to an expected-style result callback on the specified scheduler, without
+   ///        allowing exceptions to escape.
+   ///
+   /// The exception is converted with packageError() and passed to the callback as std::unexpected{ ctb::Error }.
+   /// Like any scheduler hop, the callback is skipped if a stop has been requested (see sndInvokeNoThrow()).
    template<typename SchedulerT, typename CallbackT>
-   inline auto safeErrorCallback(SchedulerT scheduler, CallbackT&& callback, std::exception_ptr ep) noexcept
+   [[nodiscard]] auto safeErrorCallback(SchedulerT scheduler, CallbackT&& callback, std::exception_ptr ep) noexcept
    {
-      return just(move(ep))
-           | continues_on(scheduler)
-           | then(
-                [cb_func = std::forward<CallbackT>(callback)](std::exception_ptr ep) mutable
-                {
-                   auto error = packageError(ep);
-                   SPDLOG_DEBUG(error.formattedMessage());
-                   cb_func(std::unexpected{ move(error) });
-                })
-           | upon_error(
-                []([[maybe_unused]] std::exception_ptr ep) noexcept
-                {
-                   try
-                   {
-                      SPDLOG_DEBUG("safeErrorCallback caught a leaKed exception from callback invocation: {}",
-                                   packageError(ep).formattedMessage());
-                   }
-                   catch (...) // NOLINT [bugprone-empty-catch] 
-                   {}   
-                });
+      return sndInvokeNoThrow(std::move(scheduler),
+                              [cb_func = std::forward<CallbackT>(callback)](std::exception_ptr error_ptr) mutable
+                              {
+                                 auto error = packageError(error_ptr);
+                                 SPDLOG_DEBUG(error.formattedMessage());
+                                 cb_func(std::unexpected{ move(error) });
+                              },
+                              std::move(ep));
    }
 
 
@@ -145,34 +128,6 @@ namespace ctb::senders
    inline auto buildLabelPath(const fs::path& cache_folder, uint64_t wine_id) -> fs::path
    {
       return cache_folder / buildLabelFilename(wine_id);
-   }
-
-
-   // clang-format off
-
-   template<typename ReturnTypeT>
-   using AnySender = exec::any_sender<exec::any_receiver<
-      stdexec::completion_signatures<stdexec::set_value_t(ReturnTypeT),
-      stdexec::set_error_t(std::exception_ptr),
-      stdexec::set_stopped_t()> >>;
-
-   // clang-format on
-
-
-   /// @brief Runs an ASIO coroutine and converts the result into a sender for use with stdexec pipelines
-   template<typename ReturnTypeT, typename ExecutorT, typename CallableT>
-   [[nodiscard]] AnySender<ReturnTypeT> asSender(ExecutorT exec, CallableT coro_func)
-   {
-      return asio::co_spawn(std::move(exec), std::move(coro_func), exec::asio::use_sender)
-           | stdexec::let_value(
-                [](std::exception_ptr ep, ReturnTypeT value) -> AnySender<ReturnTypeT>
-                {
-                   if (ep)
-                   {
-                      return stdexec::just_error(std::move(ep));
-                   }
-                   return stdexec::just(std::move(value));
-                });
    }
 
 
@@ -201,4 +156,4 @@ namespace ctb::senders
       return Buffer{ data_ptr, data_ptr + file_contents.content.size() };    // NOLINT [cppcoreguidelines-pro-bounds-pointer-arithmetic]
    }
 
-}   // namespace ctb::senders
+}   // namespace ctb::async

@@ -7,6 +7,16 @@
 
 namespace ctb
 {
+   // Callback contract for CtDatasetMgr's async operations (asyncDownloadTable, asyncRetrieveLabelImage,
+   // asyncCheckBrowserLogin):
+   //
+   //  - Callbacks are invoked on a background thread. UI code must marshal results to the UI thread (e.g. CallAfter).
+   //  - Each callback is invoked at most once per operation, with either a value or a ctb::Error. An Error with
+   //    Category::OperationCanceled means the operation was canceled rather than failing.
+   //  - After CtDatasetMgr::requestShutdown(), new operations are ignored (their callbacks are never invoked), and
+   //    callbacks for in-flight operations may be skipped entirely.
+   //  - After CtDatasetMgr::waitForShutdown() returns, no callback is running and none will be invoked.
+
 
    /// @brief notification message that gets sent via callback after a table is downloaded
    struct TableDownloadInfo

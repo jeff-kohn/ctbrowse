@@ -16,6 +16,15 @@ create_exe_target(ctb_test)
 target_sources(ctb_test
    PRIVATE
       "ctb_test.cpp"
+      "async_cancellation_tests.cpp"
+      "io_manager_tests.cpp"
+      "asio_bridge_tests.cpp"
+)
+
+# tests may exercise ctBrowse_lib's internal (non-public) headers, e.g. "async/IoManager.h"
+target_include_directories(ctb_test
+   PRIVATE
+      "${CMAKE_SOURCE_DIR}/ctBrowse_lib"
 )
 
 target_link_libraries(ctb_test

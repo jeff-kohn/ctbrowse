@@ -14,6 +14,7 @@
 #include <exception>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 
 #ifdef __WIN32
@@ -118,21 +119,40 @@ namespace ctb
    };
 
 
+   /// @brief returns true if the error code represents a canceled operation (e.g. asio::error::operation_aborted)
+   inline auto isCancellation(const std::error_code& ec) noexcept -> bool
+   {
+      return ec == std::errc::operation_canceled;
+   }
+
+
    /// @brief translate an exception_ptr to a ctb::Error
    ///
    /// useful for code that wants to handle all exceptions with a
    /// catch(...) and return them as an unexpected{ Error{} }
    ///
+   /// Errors representing a canceled operation (e.g. a std::system_error from an asio operation aborted by a stop
+   /// request) are returned with Category::OperationCanceled, so callers can tell cancellation apart from failure.
+   ///
    inline auto packageError(std::exception_ptr ep = std::current_exception()) noexcept -> Error
    {
       // clang-format off
-      try 
+      try
       {
          if (ep) std::rethrow_exception(ep);
       }
       catch (ctb::Error& e)      { return e;                   }
+      catch (std::system_error& e)
+      {
+         if (isCancellation(e.code())) return Error{ e.code().value(), constants::ERROR_STR_OPERATION_CANCELED, Error::Category::OperationCanceled };
+         return Error{ e.what() };
+      }
       catch (std::exception& e)  { return Error{ e.what() };   }
-      catch (std::error_code& e) { return Error{ e.message() };}
+      catch (std::error_code& e)
+      {
+         if (isCancellation(e)) return Error{ e.value(), constants::ERROR_STR_OPERATION_CANCELED, Error::Category::OperationCanceled };
+         return Error{ e.message() };
+      }
       catch (...)
       {
          assert("wtf, nonstandard exception caught." and false);

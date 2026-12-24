@@ -7,6 +7,7 @@
 #include "ctb/model/ProReviewsCache.h"
 
 #include <stdexec/stop_token.hpp>
+#include <chrono>
 #include <span>
 
 
@@ -46,7 +47,10 @@ namespace ctb
 
 
    // for PIMPL
-   class DatasetMgrAsyncImpl;
+   namespace async
+   {
+      class DatasetMgrAsyncImpl;
+   }
 
 
    /// @brief High-level class that simplifies downloading tables, loading them from disk into dataset, downloading
@@ -114,17 +118,17 @@ namespace ctb
 
       /// @brief Download the specified table from CellarTracker.com in the background and save it to the data
       ///        folder, overwriting existing file.
-      void downloadTableAsync(TableId table_id, const CredentialWrapper& cred, TableResultCallback notify_callback);
+      void asyncDownloadTable(TableId table_id, const CredentialWrapper& cred, TableResultCallback notify_callback);
 
 
       /// @brief Download multiple tables from CellarTracker.com in the background and save it to the data folder,
       ///        overwriting existing files.
       template<rng::input_range RngT> requires std::same_as<rng::range_value_t<RngT>, TableId>
-      void downloadTablesAsync(const RngT& tables, const CredentialWrapper& cred, TableResultCallback result_callback)
+      void asyncDownloadTables(const RngT& tables, const CredentialWrapper& cred, TableResultCallback result_callback)
       {
          for (auto tbl_id : tables)
          {
-            downloadTableAsync(tbl_id, cred, result_callback);
+            asyncDownloadTable(tbl_id, cred, result_callback);
          }
       }
 
@@ -135,19 +139,34 @@ namespace ctb
       /// @brief Asynchronous function to retrieve a label image, either from local disk cache or HTTP download
       /// @param wine_id - the wine to get a label for
       /// @param result_callback - callback to receive the result when the async operation completes
-      void retrieveLabelImageAsync(uint64_t wine_id, ImageResultCallback result_callback);
+      void asyncRetrieveLabelImage(uint64_t wine_id, ImageResultCallback result_callback);
 
 
       /// @brief Navigates to CT.com and logs in with the supplied credentials if browser isn't already logged into CT
       /// @param cred - creds to use
-      void checkBrowserLoginAsync(CredentialWrapper cred, LoginResultCallback result_callback);
+      void asyncCheckBrowserLogin(CredentialWrapper cred, LoginResultCallback result_callback);
 
 
-      /// @brief Begins shutdown of async IO manager in the background. Can be called during app exit to make teardown more efficient
+      /// @brief Begins shutdown of async operations without blocking: cancels in-flight operations and stops the headless
+      ///        browser. Call as early as possible during app exit (e.g. when the main window closes), then call
+      ///        waitForShutdown() before tearing down shared infrastructure. After this, new async operations are ignored.
+      ///        See DatasetMgrAsyncCallbacks.h for the callback contract during shutdown.
       bool requestShutdown();
 
-      /// @return - true if shutdown is been requested, false otherwise. 
+      /// @return - true if shutdown is been requested, false otherwise.
       bool shutdownRequested() const;
+
+      /// @brief default timeout for waitForShutdown()
+      static constexpr auto DEFAULT_SHUTDOWN_TIMEOUT = std::chrono::milliseconds{ 5000 };
+
+      /// @brief Requests shutdown (if not already requested), blocks until all in-flight async operations have finished,
+      ///        then stops the background io thread. Gives up waiting when the timeout elapses.
+      ///
+      /// Call this from the UI thread during app exit, *before* shutting down logging or other shared infrastructure that
+      /// background threads might use. Async result callbacks may be skipped once shutdown has been requested. Only does
+      /// the work once; the destructor calls it if the app didn't.
+      /// @return - true if everything finished cleanly, false if anything timed out.
+      bool waitForShutdown(std::chrono::milliseconds timeout = DEFAULT_SHUTDOWN_TIMEOUT);
 
       // default ctor doesn't start the CellarTrackerBrowser service, would need to call init() later.
       CtDatasetMgr();
@@ -157,7 +176,7 @@ namespace ctb
       CtDatasetMgr& operator=(const CtDatasetMgr&) = delete;
 
    private:
-      indirect<DatasetMgrAsyncImpl>  m_impl;
+      indirect<async::DatasetMgrAsyncImpl> m_impl;
    };
 
 }   // namespace ctb

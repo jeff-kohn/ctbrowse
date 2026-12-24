@@ -10,11 +10,14 @@
 #include <exec/task.hpp>
 #include <openssl/crypto.h>
 
+#include <chrono>
 #include <expected>
+#include <future>
 #include <memory>
+#include <thread>
 
 
-namespace ctb
+namespace ctb::async
 {
 
    /// @brief Class for running ASIO network/IO tasks on a background thread. Uses a jthread to
@@ -71,8 +74,8 @@ namespace ctb
                                     asio::stream_file::write_only | asio::stream_file::create | asio::stream_file::truncate };
             co_return co_await asio::async_write(
                file, asio::buffer(std::forward<RngT>(buf)),
-               exec::asio::
-                  use_sender);   // NOLINT(clang-analyzer-core.StackAddressEscape) false positive in exec::asio::use_sender internals
+               exec::asio::use_sender);   // NOLINT(clang-analyzer-core.StackAddressEscape)
+                                          // false positive in exec::asio::use_sender internals
          }
          catch (...)
          {
@@ -81,6 +84,20 @@ namespace ctb
             co_return std::unexpected{ std::move(err) };
          }
       }
+
+      /// @brief lets the io thread finish its outstanding work, then joins it.
+      ///
+      /// Releases the work guard so io_context::run() returns once all pending operations have completed, and waits up to
+      /// timeout for that. On timeout, falls back to io_context::stop() (abandoning any remaining handlers) before joining.
+      /// Callers should cancel/drain their async work first so the fallback isn't needed.
+      ///
+      /// Idempotent. Must not be called from the io thread itself.
+      /// @return true if the io thread finished its work on its own, false if the stop() fallback was needed or the
+      ///         call was invalid.
+      bool shutdown(std::chrono::milliseconds timeout) noexcept;
+
+      /// @brief default timeout used by the destructor if shutdown() wasn't called explicitly
+      static constexpr auto DEFAULT_SHUTDOWN_TIMEOUT = std::chrono::milliseconds{ 2000 };
 
       ~IoManager();
 
@@ -94,15 +111,19 @@ namespace ctb
    private:
       using WorkGuard = asio::executor_work_guard<asio::io_context::executor_type>;
 
-      ContextPtr   m_ctx{ std::make_shared<ContextPtr::element_type>(1) };
-      WorkGuard    m_work_guard{ asio::make_work_guard(*m_ctx) };
-      std::jthread m_thread{
+      // declaration order matters: the thread starts running during construction and uses the members above it.
+      ContextPtr         m_ctx{ std::make_shared<ContextPtr::element_type>(1) };
+      WorkGuard          m_work_guard{ asio::make_work_guard(*m_ctx) };
+      std::promise<void> m_thread_finished{};   // set when run() returns, so shutdown() can wait with a timeout
+      std::future<void>  m_thread_finished_future{ m_thread_finished.get_future() };
+      std::jthread       m_thread{
          [this]
          {
             m_ctx->run();
             OPENSSL_thread_stop();   // release this thread's OpenSSL TLS state (required since OpenSSL is statically linked)
+            m_thread_finished.set_value();
          }
       };
    };
 
-}   // namespace ctb
+}   // namespace ctb::async

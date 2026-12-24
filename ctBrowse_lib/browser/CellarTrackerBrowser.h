@@ -1,7 +1,8 @@
 #pragma once
 #include "ctb/ctb.h"
 #include "ctb/utility_chrono.h"
-#include "../async/senders.h"
+#include "async/asio_bridge.h"
+#include "async/pipeline_steps.h"
 
 #include <asio/io_context.hpp>
 #include <exec/task.hpp>
@@ -57,7 +58,7 @@ namespace ctb
 
       /// @brief stop accepting requests and attempt to shut down the websocket and browser connection cleanly.
       ///
-      /// start() can safely be called once the stop operation is complete and status() returns Status::Stopped.
+      /// Also cancels all background work. Stopping is permanent: start() can't be used again afterward.
       void stop();
 
 
@@ -65,8 +66,15 @@ namespace ctb
       auto status() const -> Status;
 
 
+      /// @brief blocks until all background work started by the browser has finished, or until timeout.
+      ///
+      /// Does not request a stop; call stop() first. Must not be called from the io thread.
+      /// @return true if all background work finished, false on timeout.
+      [[nodiscard]] bool waitIdle(std::chrono::milliseconds timeout) noexcept(false);
+
+
       /// @brief stdexec sender to download a label image from CT
-      [[nodiscard]] senders::AnySender<senders::HttpFileContents> sndDownloadLabel(uint64_t wine_id) noexcept(false);
+      [[nodiscard]] async::AnySender<async::HttpFileContents> sndDownloadLabel(uint64_t wine_id) noexcept(false);
 
 
       /// @brief result type for the sndAttemptLogin sender, contains bool that's true if logged in, false otherwise. If logged in
@@ -75,7 +83,7 @@ namespace ctb
       using LoginResult = std::expected<LoginStatus, ctb::Error>;
 
       /// @brief Check if browser profile is logged into CT website, and if not attempt to login using the supplied credentials.
-      [[nodiscard]] senders::AnySender<LoginResult> sndAttemptLogin(CredentialWrapper&& cred) noexcept;
+      [[nodiscard]] async::AnySender<LoginResult> sndAttemptLogin(CredentialWrapper&& cred) noexcept;
 
       // needed in CPP for PIMPL
       ~CellarTrackerBrowser();
@@ -89,7 +97,7 @@ namespace ctb
 
 
       // private coroXXX methods are ASIO coroutines. Public methods that return stedexec senders
-      // should only co_await these from inside an asSender() invocation, otherwise bad things can
+      // should only co_await these from inside an async::sndCoSpawn() invocation, otherwise bad things can
       // happen if an exception escapes the ASIO coroutine.
       asio::awaitable<std::string> coroGetLabelImageUrl(std::string session_id) noexcept(false);
 

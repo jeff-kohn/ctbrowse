@@ -89,7 +89,7 @@ void LabelImageCtrl::fetchImage(const DatasetEvent& event)
    if (event.dataset && event.affected_row.has_value())
    {
       m_current_wine_id = event.dataset->getProperty(CtProp::iWineId).asUInt64().value_or(0);
-      wxGetApp().getDatasetManager().retrieveLabelImageAsync(m_current_wine_id, FetchLabelCallback(this));
+      wxGetApp().getDatasetManager().asyncRetrieveLabelImage(m_current_wine_id, FetchLabelCallback(this));
    }
 }
 

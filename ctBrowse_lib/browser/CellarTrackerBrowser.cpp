@@ -13,7 +13,7 @@
 
 namespace ctb
 {
-   using namespace senders;
+   using namespace async;
    using namespace asio;
 
    inline auto sndNotReadyError(CellarTrackerBrowser::Status status)
@@ -41,6 +41,12 @@ namespace ctb
    }
 
 
+   bool CellarTrackerBrowser::waitIdle(std::chrono::milliseconds timeout) noexcept(false)
+   {
+      return m_browser->waitIdle(timeout);
+   }
+
+
    auto CellarTrackerBrowser::status() const -> Status
    {
       auto status = std::to_underlying(m_browser->status());
@@ -48,7 +54,7 @@ namespace ctb
    }
 
 
-   AnySender<HttpFileContents> CellarTrackerBrowser::sndDownloadLabel(uint64_t wine_id) noexcept(false)
+   async::AnySender<HttpFileContents> CellarTrackerBrowser::sndDownloadLabel(uint64_t wine_id) noexcept(false)
    {
       if (status() != Status::Ready) return sndNotReadyError(status());
 
@@ -73,7 +79,7 @@ namespace ctb
       };
 
       // execute the lambda coro and return its result as a sender
-      return asSender<HttpFileContents>(m_browser->getExecutor(), asio_coro);
+      return async::sndCoSpawn(m_browser->getExecutor(), move(asio_coro));
    }
 
 
@@ -173,7 +179,7 @@ namespace ctb
    }
 
 
-   AnySender<CellarTrackerBrowser::LoginResult> CellarTrackerBrowser::sndAttemptLogin(CredentialWrapper&& cred) noexcept
+   async::AnySender<CellarTrackerBrowser::LoginResult> CellarTrackerBrowser::sndAttemptLogin(CredentialWrapper&& cred) noexcept
    {
       if (status() != Status::Ready) return sndNotReadyError(status());
 
@@ -243,7 +249,7 @@ namespace ctb
       };
 
       // execute the lambda coro and return its result as a sender
-      return asSender<LoginResult>(m_browser->getExecutor(), move(asio_coro));
+      return async::sndCoSpawn(m_browser->getExecutor(), move(asio_coro));
    }
 
 

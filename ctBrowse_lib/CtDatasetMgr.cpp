@@ -25,7 +25,6 @@
 
 namespace ctb
 {
-   using namespace ctb::senders;
 
    namespace
    {
@@ -42,7 +41,7 @@ namespace ctb
          auto result = loadTableData<TableT>(folder, tbl_id);
          if (!result) throw Error{ result.error() };
 
-         return CtDataset<TableT>::create(move(result.value()));
+         return CtDataset<TableT>::create(std::move(result.value()));
       }
 
    }   // namespace
@@ -135,6 +134,12 @@ namespace ctb
    }
 
 
+   bool CtDatasetMgr::waitForShutdown(std::chrono::milliseconds timeout)
+   {
+      return m_impl->waitForShutdown(timeout);
+   }
+
+
    auto CtDatasetMgr::loadDataset(TableId table_id) -> DatasetPtr
    {
       switch (table_id)
@@ -170,21 +175,21 @@ namespace ctb
    }
 
 
-   void CtDatasetMgr::downloadTableAsync(TableId table_id, const CredentialWrapper& cred, TableResultCallback notify_callback)
+   void CtDatasetMgr::asyncDownloadTable(TableId table_id, const CredentialWrapper& cred, TableResultCallback notify_callback)
    {
-      if (!shutdownRequested()) m_impl->downloadTableAsync(table_id, cred, move(notify_callback));
+      if (!shutdownRequested()) m_impl->asyncDownloadTable(table_id, cred, std::move(notify_callback));
    }
 
 
-   void CtDatasetMgr::retrieveLabelImageAsync(uint64_t wine_id, ImageResultCallback result_callback)
+   void CtDatasetMgr::asyncRetrieveLabelImage(uint64_t wine_id, ImageResultCallback result_callback)
    {
-      if (!shutdownRequested()) m_impl->retrieveLabelImageAsync(wine_id, move(result_callback));
+      if (!shutdownRequested()) m_impl->asyncRetrieveLabelImage(wine_id, std::move(result_callback));
    }
 
 
-   void CtDatasetMgr::checkBrowserLoginAsync(CredentialWrapper cred, LoginResultCallback result_callback)
+   void CtDatasetMgr::asyncCheckBrowserLogin(CredentialWrapper cred, LoginResultCallback result_callback)
    {
-      if (!shutdownRequested()) m_impl->checkBrowserLoginAsync(move(cred), move(result_callback));
+      if (!shutdownRequested()) m_impl->asyncCheckBrowserLogin(std::move(cred), std::move(result_callback));
    }
 
 

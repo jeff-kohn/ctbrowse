@@ -537,7 +537,7 @@ namespace ctb::app
                           setStatusText(constants::FMT_STATUS_TABLE_DOWNLOADING, getTableDescription(table_id));
                        });
 
-         wxGetApp().getDatasetManager().downloadTablesAsync(
+         wxGetApp().getDatasetManager().asyncDownloadTables(
             tables,
             *cred_result,
             [this](TableResult result)
