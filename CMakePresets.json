@@ -63,6 +63,13 @@
       }
     },
     {
+      "name": "ci-msvc",
+      "displayName": "Windows-MSVC (CI)",
+      "description": "MSVC preset for GitHub runners, which only have the 14.52 toolset",
+      "inherits": [ "win-msvc" ],
+      "toolset": "v145,host=x64,version=14.52"
+    },
+    {
       "name": "win-clang",
       "displayName": "Windows-Clang",
       "description": "Build preset for Clang on Windows",
@@ -116,6 +123,13 @@
       "name": "win-msvc-release",
       "displayName": "Release",
       "configurePreset": "win-msvc",
+      "configuration": "Release",
+      "jobs": 16
+    },
+    {
+      "name": "ci-msvc-release",
+      "displayName": "Release",
+      "configurePreset": "ci-msvc",
       "configuration": "Release",
       "jobs": 16
     },

@@ -11,9 +11,13 @@ ctBrowse is a Windows-only desktop app (wxWidgets, C++23) for browsing, searchin
 Dependencies come from vcpkg in manifest mode (`vcpkg.json`, custom triplets/ports in `scripts/overlay_triplets` and `scripts/overlay_ports`). The `VCPKG_INSTALLATION_ROOT` environment variable must point at a vcpkg checkout. Build output goes to `build/<preset>/`.
 
 ```powershell
-# MSVC (Visual Studio 18 2026 generator, what CI uses)
+# MSVC (Visual Studio 18 2026 generator, toolset 14.53)
 cmake --preset win-msvc
 cmake --build --preset win-msvc-debug      # or win-msvc-release
+
+# MSVC as run in CI (same as win-msvc, but pinned to toolset 14.52 since GitHub runners lack 14.53)
+cmake --preset ci-msvc
+cmake --build --preset ci-msvc-release
 
 # clang-cl + Ninja Multi-Config
 cmake --preset win-clang

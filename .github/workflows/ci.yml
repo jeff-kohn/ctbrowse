@@ -27,8 +27,8 @@ jobs:
     name: "Window MSVC Build"
     runs-on: windows-2025-vs2026
     env:
-      CONFIGURE_PRESET: "win-msvc"
-      BUILD_PRESET: "win-msvc-release"
+      CONFIGURE_PRESET: "ci-msvc"
+      BUILD_PRESET: "ci-msvc-release"
       
     steps:
     - uses: actions/checkout@v6
