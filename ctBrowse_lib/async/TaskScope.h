@@ -45,7 +45,7 @@ namespace ctb::async
             m_scope.spawn(std::forward<SenderT>(sndr)
                           | stdexec::then([](auto&&...) noexcept {})
                           | stdexec::upon_error(
-                             [description]<typename ErrorT>(ErrorT&& error) noexcept
+                             [description]<typename ErrorT>(const ErrorT& error) noexcept
                              {
                                 if constexpr (std::same_as<std::remove_cvref_t<ErrorT>, std::exception_ptr>)
                                    logException(description, error);

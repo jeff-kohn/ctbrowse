@@ -62,13 +62,13 @@ namespace ctb::async
             if (ep)
                stdexec::set_error(static_cast<ReceiverT&&>(rcvr), std::move(ep));
             else
-               stdexec::set_value(static_cast<ReceiverT&&>(rcvr), static_cast<ArgsT&&>(args)...);
+               stdexec::set_value(static_cast<ReceiverT&&>(rcvr), std::forward<ArgsT>(args)...);
          }
 
          template<typename ErrorT>
          void set_error(ErrorT&& error) && noexcept
          {
-            stdexec::set_error(static_cast<ReceiverT&&>(rcvr), static_cast<ErrorT&&>(error));
+            stdexec::set_error(static_cast<ReceiverT&&>(rcvr), std::forward<ErrorT>(error));
          }
 
          void set_stopped() && noexcept
@@ -181,11 +181,13 @@ namespace ctb::async
 
       exec::start_detached(std::forward<SenderT>(sndr)
                            | stdexec::then(
+                              // NOLINTNEXTLINE(bugprone-exception-escape) only one of then/upon_stopped runs, once
                               [completed](auto&&...) noexcept
                               {
                                  completed->set_value();
                               })
                            | stdexec::upon_stopped(
+                              // NOLINTNEXTLINE(bugprone-exception-escape) only one of then/upon_stopped runs, once
                               [completed]() noexcept
                               {
                                  completed->set_value();

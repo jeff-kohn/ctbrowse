@@ -72,7 +72,7 @@ namespace ctb::async
                                                });
                              });
             },
-            token,
+            std::forward<TokenT>(token),
             std::move(url),
             std::move(headers));
       }

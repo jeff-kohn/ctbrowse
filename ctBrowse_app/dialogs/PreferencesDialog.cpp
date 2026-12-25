@@ -105,6 +105,8 @@ namespace ctb::app
       auto* label_folder_static = new wxStaticText(folder_locations_tab, wxID_ANY, "Label Folder:");
       folder_locations_tab_sizer->Add(label_folder_static, wxSizerFlags{}.Border(wxTOP|wxLEFT|wxRIGHT));
 
+      // wx's prompt/wildcard defaults (wxDirSelectorPromptStr etc.) are extern char arrays, decay is how the API is used
+      // NOLINTBEGIN(cppcoreguidelines-pro-bounds-array-to-pointer-decay)
       auto* label_folder_dir_picker = new wxDirPickerCtrl(folder_locations_tab, wxID_ANY, wxEmptyString, wxDirSelectorPromptStr,
                                                           wxDefaultPosition, wxDefaultSize, wxDIRP_USE_TEXTCTRL | wxDIRP_DIR_MUST_EXIST);
       label_folder_dir_picker->GetTextCtrl()->SetValidator(wxGenericValidator{ &m_dialog_data.label_folder });
@@ -126,6 +128,7 @@ namespace ctb::app
       auto* web_browser_file_picker = new wxFilePickerCtrl(folder_locations_tab, wxID_ANY, wxEmptyString, wxFileSelectorPromptStr,
                                                            wxFileSelectorDefaultWildcardStr, wxDefaultPosition, wxDefaultSize,
                                                            wxFLP_USE_TEXTCTRL | wxFLP_OPEN | wxFLP_FILE_MUST_EXIST);
+      // NOLINTEND(cppcoreguidelines-pro-bounds-array-to-pointer-decay)
       web_browser_file_picker->GetTextCtrl()->SetValidator(wxGenericValidator{ &m_dialog_data.web_client_app_path });
       folder_locations_tab_sizer->Add(web_browser_file_picker, wxSizerFlags().Expand().Border(wxBOTTOM | wxLEFT | wxRIGHT));
 
@@ -207,7 +210,7 @@ namespace ctb::app
       const int idx = m_collection_combolist->GetSelection();
       if (idx == wxNOT_FOUND) return false;
 
-      m_dialog_data.default_collection_cmd_id = collection_commands[static_cast<size_t>(idx)].first;
+      m_dialog_data.default_collection_cmd_id = collection_commands.at(static_cast<size_t>(idx)).first;
       return true;
    }
 
@@ -218,7 +221,7 @@ namespace ctb::app
 
       for (auto [idx, cmd] : vws::enumerate(collection_commands))
       {
-         if (cmd.first == m_dialog_data.default_collection_cmd_id) m_collection_combolist->SetSelection(idx);
+         if (cmd.first == m_dialog_data.default_collection_cmd_id) m_collection_combolist->SetSelection(static_cast<int>(idx));
       }
       return true;
    }

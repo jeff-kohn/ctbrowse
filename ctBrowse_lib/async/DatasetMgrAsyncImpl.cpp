@@ -111,7 +111,7 @@ namespace ctb::async
 
       auto errorCallback = [this, result_callback](std::exception_ptr& ep) mutable noexcept
       {
-         return safeErrorCallback(move(result_callback), move(ep));
+         return safeErrorCallback(move(result_callback), ep);
       };
 
       auto pipeline =
@@ -133,9 +133,9 @@ namespace ctb::async
       {
          return m_browser.sndAttemptLogin(move(cred));
       };
-      auto errorCallback = [this, result_callback](std::exception_ptr& ep) noexcept
+      auto errorCallback = [this, result_callback](std::exception_ptr& ep) mutable noexcept
       {
-         return safeErrorCallback(move(result_callback), move(ep));
+         return safeErrorCallback(move(result_callback), ep);
       };
 
       auto pipeline =
