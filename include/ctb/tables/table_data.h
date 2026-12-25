@@ -174,11 +174,20 @@ namespace ctb
          };
       }
 
+      TableDataT     data{};
       csv::CSVReader reader{ table_path.generic_string() };
-      TableDataT data{};
-      for (csv::CSVRow &row : reader)
+
+      auto csv_error = reader.for_each_row(
+         [&data](const csv::CSVRowView &row)
+         {
+            data.emplace_back(row);
+         });
+
+      if (csv_error)
       {
-         data.emplace_back(row);
+         return std::unexpected{
+            Error{ Error::Category::ParseError, constants::FMT_ERROR_CSV_PARSE_FAILED, table_path.generic_string(), csv_error.message() }
+         };
       }
       return data;
    }

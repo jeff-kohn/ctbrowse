@@ -174,6 +174,7 @@ namespace ctb::constants
    inline constexpr const char* ERROR_STR_UNINITIALIZED_FIELDS  = "Attempt to use field controls before creating and initializing them.";
    inline constexpr const char* ERROR_VAL                       = "#Err#";
    inline constexpr const char* FMT_ERROR_CURL_ERROR            = "The operation failed with CURL error {}";
+   inline constexpr const char* FMT_ERROR_CSV_PARSE_FAILED      = "Parsing CSV file '{}' failed. {}";
    inline constexpr const char* FMT_ERROR_FILE_NOT_FOUND        = "File '{}' was not found.";
    inline constexpr const char* FMT_ERROR_FILE_ALREADY_EXISTS   = "File '{}' already exists and will not be overwritten.";
    inline constexpr const char* FMT_ERROR_FILE_OPEN_FAILED      = "File '{}' could not be opened.";

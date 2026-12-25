@@ -10,6 +10,7 @@
 
 #include "ctb/ctb.h"
 #include "ctb/tables/detail/FieldSchema.h"
+#include "ctb/utility.h"
 #include "ctb/utility_chrono.h"
 
 #include <cassert>
@@ -38,7 +39,7 @@ namespace ctb::detail
       using PropType    = detail::PropType;
       using PropertyMap = PropertyMapT;
       using PropertyVal = PropertyMap::mapped_type;
-      using RowType     = csv::CSVRow;
+      using RowType     = csv::CSVRowView;
 
       /// @brief Construct a TableRecord from a RowType
       explicit TableRecord(const RowType& row)
@@ -57,26 +58,37 @@ namespace ctb::detail
       TableRecord& operator=(const TableRecord&) = delete;
       ~TableRecord()                             = default;
 
-      /// @brief parse a CSVRow into TableProperties for each property in m_props
+      /// @brief parse a CSV row into TableProperties for each property in m_props
       ///
       void parseRow(const RowType& row)
       {
          // parse all the CSV properties
          auto csv_cols = vws::values(Traits::Schema)
-                       | vws::filter([](auto& field) { return field.csv_col.has_value(); });
+                       | vws::filter(
+                            [](auto& field)
+                            {
+                               return field.csv_col.has_value();
+                            });
 
          for (auto& fld_schema : csv_cols)
          {
             try
             {
-               auto csv_field = row[fld_schema.csv_col.value()]; // NOLINT [bugprone-unchecked-optional-access] we checked above with filter.
+               auto col_idx = fld_schema.csv_col.value();   // NOLINT [bugprone-unchecked-optional-access] we checked above with filter.
 
-               m_props[fld_schema.prop_id] = fieldToProperty(csv_field, fld_schema.prop_type);
+               // CSVRowView::operator[] is unchecked, so guard against a schema column that's missing from the file.
+               if (col_idx >= row.size())
+               {
+                  m_props[fld_schema.prop_id].setNull();
+                  continue;
+               }
+               m_props[fld_schema.prop_id] = fieldToProperty(row[col_idx], fld_schema.prop_type);
             }
             catch (...)
             {
                m_props[fld_schema.prop_id].setNull();
-               SPDLOG_DEBUG("TableRecord::Parse() encountered error parsing field {}. {}", enum_to_string(fld_schema.prop_id), packageError().formattedMessage());
+               SPDLOG_DEBUG("TableRecord::Parse() encountered error parsing field {}. {}", enum_to_string(fld_schema.prop_id),
+                            packageError().formattedMessage());
             }
          }
 
@@ -131,7 +143,7 @@ namespace ctb::detail
       PropertyMap m_props{ Traits::Schema.size() };
 
       // @brief converts a CSVField into a PropertyValue
-      PropertyVal fieldToProperty(csv::CSVField& fld, PropType prop_type)
+      PropertyVal fieldToProperty(const csv::CSVField& fld, PropType prop_type)
       {
          if (fld.is_null()) return {};
 
@@ -179,6 +191,51 @@ namespace ctb::detail
                {
                   auto str = fld.get<std::string_view>();
                   return PropertyVal::template parse<bool>(str);
+               }
+            default:
+               assert(false and "PropType enum contains unexpected value, this is a bug!");
+               throw Error{ "PropType enum contains unexpected value, this is a bug!" };
+         }
+      }
+
+      // @brief converts a string_view field value into a PropertyValue
+      PropertyVal fieldToProperty(std::string_view fld_val, PropType prop_type)
+      {
+         // treat whitespace-only fields as null, matching CSVField::is_null()
+         fld_val = trim_view(fld_val);
+         if (fld_val.empty()) return {};
+
+         switch (prop_type)
+         {
+            case PropType::String: return PropertyVal{ std::string{ fld_val } };
+
+            case PropType::UInt16: return PropertyVal::template parse<uint16_t>(fld_val);
+
+            case PropType::UInt64: return PropertyVal::template parse<uint64_t>(fld_val);
+
+            case PropType::Double:
+               {
+                  // If score is a range (e.g. 91-92) we take the first value, matching what CT displays. If there's
+                  // no dash, dash_pos == npos and substr() returns the whole string.
+                  auto dash_pos = fld_val.find('-');
+                  return PropertyVal::template parse<double>(fld_val.substr(0, dash_pos));
+               }
+            case PropType::Date:
+               {
+                  auto result = parseDate(fld_val, constants::FMT_PARSE_DATE_SHORT);
+                  if (result)
+                  {
+                     return PropertyVal{ *result };
+                  }
+                  else
+                  {
+                     SPDLOG_DEBUG("PropertyValue::fieldToProperty - Unable to parse value '{}' as a date", fld_val);
+                     return PropertyVal{};
+                  }
+               }
+            case PropType::Boolean:
+               {
+                  return PropertyVal::template parse<bool>(fld_val);
                }
             default:
                assert(false and "PropType enum contains unexpected value, this is a bug!");
