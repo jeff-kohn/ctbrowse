@@ -5,12 +5,15 @@
 #include <wx/checkbox.h>
 #include <wx/checklst.h>
 #include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <wx/radiobox.h>
 #include <wx/radiobut.h>
 #include <wx/sizer.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
+#include <wx/textctrl.h>
 #include <wx/valgen.h>
+#include <wx/wupdlock.h>
 
 namespace ctb::app
 {

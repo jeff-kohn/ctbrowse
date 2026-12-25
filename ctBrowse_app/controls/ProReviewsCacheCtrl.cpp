@@ -13,7 +13,7 @@ namespace ctb::app
 
    ProReviewsCacheCtrl::ProReviewsCacheCtrl(const DatasetEventSourcePtr& source, CacheValueFn value_fn)
       : ElasticPropertyValueBase{ source },
-        m_value_fn{ std::move(value_fn) }
+        m_value_fn{ value_fn }
    {}
 
    auto ProReviewsCacheCtrl::getDisplayValue(const IDataset* ds) const -> std::string

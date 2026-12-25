@@ -29,7 +29,7 @@ namespace ctb::app
    class PreferencesDialog : public wxDialog
    {
    public:
-      PreferencesDialog(wxWindow* parent);
+      explicit PreferencesDialog(wxWindow* parent);
 
    private:
       void init();

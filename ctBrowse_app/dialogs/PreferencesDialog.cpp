@@ -25,7 +25,7 @@ namespace ctb::app
 
    namespace
    {
-      static constexpr std::array collection_commands{
+      constexpr std::array collection_commands{
          std::pair{ CMD_COLLECTION_MY_CELLAR,        constants::TABLE_NAME_LIST         },
          std::pair{ CMD_COLLECTION_BOTTLE_INVENTORY, constants::TABLE_NAME_INVENTORY    },
          std::pair{ CMD_COLLECTION_PENDING_WINE,     constants::TABLE_NAME_PENDING      },
@@ -61,7 +61,7 @@ namespace ctb::app
 
       auto* dlg_sizer = new wxBoxSizer(wxVERTICAL);
 
-      auto notebook = new wxNotebook(this, wxID_ANY);
+      auto * notebook = new wxNotebook(this, wxID_ANY);
       dlg_sizer->Add(notebook, wxSizerFlags(1).Expand().Border(wxALL));
 
       // General settings page/tab
@@ -154,7 +154,7 @@ namespace ctb::app
    }
 
 
-   void PreferencesDialog::onApplyClicked(wxCommandEvent& event)
+   void PreferencesDialog::onApplyClicked(wxCommandEvent& )
    {
       try
       {
@@ -176,7 +176,7 @@ namespace ctb::app
    }
 
 
-   void PreferencesDialog::onOkClicked(wxCommandEvent& event)
+   void PreferencesDialog::onOkClicked(wxCommandEvent&)
    {
       try
       {

@@ -52,7 +52,7 @@ namespace ctb::app
          }
          if (dataset->hasProperty(CtProp::BottleNote))
          {
-            auto ctrl = ElasticMultiLineTextCtrl::create(this, source, CtProp::BottleNote, wxALIGN_CENTER_HORIZONTAL);
+            auto * ctrl = ElasticMultiLineTextCtrl::create(this, source, CtProp::BottleNote, wxALIGN_CENTER_HORIZONTAL);
             top_sizer->Add(ctrl, wxSizerFlags{ 2 }.Expand().TripleBorder());
          }
          if (dataset->hasProperty(CtProp::ConsumeNote))

@@ -73,7 +73,7 @@ namespace ctb::app
    }
 
 
-   auto AppSettings::getDataFolder(AppFolder folder) const noexcept -> std::string
+   auto AppSettings::getDataFolder(AppFolder folder) const -> std::string
    {
       if (folder == AppFolder::Root) return m_user_data_folder;
 

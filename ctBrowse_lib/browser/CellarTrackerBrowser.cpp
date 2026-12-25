@@ -136,7 +136,7 @@ namespace ctb
 
    namespace
    {
-      constexpr auto LOGGED_IN_STR  = "logged_in:"sv;   // actual return value will be "logged_in:welcome <username>"
+      constexpr auto LOGGED_IN_STR = "logged_in:"sv;   // actual return value will be "logged_in:welcome <username>"
       //constexpr auto LOGGED_OUT_STR = "logged_out"sv;
 
       bool loggedIn(const RuntimeEvalResult& result)
@@ -213,9 +213,10 @@ namespace ctb
 
             SPDLOG_DEBUG("Attempting to fill login form fields...");
 
-            // NOLINTNEXTLINE [cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers]
-            auto eval_result =
+            
+            auto eval_result = // NOLINTNEXTLINE [cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers]
                co_await coroEvalWithRetry(session->sessionId(), fill_form_js, JS_EVAL_RETRY_COUNT, 50ms, JS_EVAL_RETRY_BACKOFF_FACTOR);
+
             if (!eval_result)
             {
                // filling login form will fail if we're already logged in. Try checking login status since we may

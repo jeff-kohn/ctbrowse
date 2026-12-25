@@ -5,6 +5,7 @@ functionStatic
 missingInclude
 missingIncludeSystem
 passedByValue
+returnStdMoveLocal
 unmatchedSuppression
 unsafeClassCanLeak
 unusedFunction

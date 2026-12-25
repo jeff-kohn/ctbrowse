@@ -70,7 +70,7 @@ namespace ctb::app
       AppSettings(std::string data_folder, std::string log_folder);
 
       /// @brief  returns the folder where the application stores data files of a given type. See AppFolder enum for supported folders.
-      auto getDataFolder(AppFolder folder) const noexcept -> std::string;
+      auto getDataFolder(AppFolder folder) const -> std::string;
 
       /// @brief sets the folder where the application stores data files of a given type. See AppFolder enum for supported folders.
       ///
@@ -128,7 +128,7 @@ namespace ctb::app
       auto getConfig(std::string_view initial_path = ScopedConfigPath::CONFIG_ROOT) const noexcept(false) -> ScopedConfigPath;
 
    private:
-      static inline constexpr auto JSON_SETTINGS_PROP = "json_settings"sv;
+      static constexpr auto JSON_SETTINGS_PROP = "json_settings"sv;
 
       void load();
       void save();

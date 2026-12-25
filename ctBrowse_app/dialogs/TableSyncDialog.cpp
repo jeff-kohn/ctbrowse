@@ -53,6 +53,7 @@ namespace ctb::app
          // delimited by ENUM_DELIMTER. The default value is the table enum value 0 (List)
          m_table_selection_val = std::string{ cfg->Read(constants::CONFIG_VAL_DEFAULT_SYNC_TABLES, "0").wx_str() } 
             | vws::split(ENUM_DELIMETER)                                                                                 // split by token ';'
+            // NOLINTNEXTLINE(bugprone-dangling-handle) sv points into owning_view's string, consumed before end of full-expression
             | vws::transform([] (auto subrange) { return std::string_view(subrange.begin(), subrange.end()); })          // convert subranges to string_view's
             | vws::transform([] (std::string_view sv) { return from_str<int>(sv); })                                     // convert string view to from_chars() result
             | vws::filter([] (auto opt) { return opt.has_value(); })                                                     // filter out results that have no value

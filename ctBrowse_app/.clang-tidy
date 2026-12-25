@@ -1,5 +1,7 @@
 Checks: "clang-diagnostic-*,cppcoreguidelines-*,modernize-*,cert-*, bugprone-*, readability-*, \
   google-explicit-constructor, \
+  performance-move-const-arg, \
+  performance-move-constructor-init, \
   -cppcoreguidelines-owning-memory, \
   -bugprone-easily-swappable-parameters, \
   -bugprone-signed-bitwise, \
@@ -24,6 +26,8 @@ Checks: "clang-diagnostic-*,cppcoreguidelines-*,modernize-*,cert-*, bugprone-*, 
   -bugprone-throwing-static-initialization,-cert-err58-cpp, \  
   -readability-named-parameter, \
   -readability-redundant-qualified-alias,\
+  -readability-redundant-lambda-parameter-list, \
+  -readability-redundant-parentheses, \
   -cppcoreguidelines-avoid-do-while, \
   -readability-trailing-comma"
 

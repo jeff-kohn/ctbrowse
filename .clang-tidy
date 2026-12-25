@@ -1,5 +1,7 @@
 Checks: 'clang-diagnostic-*,cppcoreguidelines-*,modernize-*,cert-*, bugprone-*, readability-*,
-  google-explicit-constructor, 
+  google-explicit-constructor,
+  performance-move-const-arg,
+  performance-move-constructor-init,
   -bugprone-easily-swappable-parameters,
   -clang-analyzer-optin.core.EnumCastOutOfRange, 
   -cppcoreguidelines-avoid-const-or-ref-data-members,
@@ -22,6 +24,8 @@ Checks: 'clang-diagnostic-*,cppcoreguidelines-*,modernize-*,cert-*, bugprone-*, 
   -bugprone-throwing-static-initialization,-cert-err58-cpp,
   -readability-named-parameter,
   -readability-redundant-qualified-alias,
+  -readability-redundant-lambda-parameter-list,
+  -readability-redundant-parentheses,
   -cppcoreguidelines-avoid-do-while,
   -readability-trailing-comma'
 
