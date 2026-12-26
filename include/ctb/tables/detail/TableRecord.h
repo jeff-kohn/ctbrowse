@@ -143,7 +143,7 @@ namespace ctb::detail
       PropertyMap m_props{ Traits::Schema.size() };
 
       // @brief converts a CSVField into a PropertyValue
-      PropertyVal fieldToProperty(const csv::CSVField& fld, PropType prop_type)
+      PropertyVal fieldToProperty(csv::CSVField& fld, PropType prop_type)
       {
          if (fld.is_null()) return {};
 
