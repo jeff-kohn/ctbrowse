@@ -180,6 +180,13 @@ namespace ctb
       if (!shutdownRequested()) m_impl->asyncDownloadTable(table_id, cred, std::move(notify_callback));
    }
 
+   void CtDatasetMgr::asyncDownloadTables(std::span<const TableId> tables,
+                                          const CredentialWrapper& cred,
+                                          MultiTableResultCallback result_callback)
+   {
+      if (!shutdownRequested()) m_impl->asyncDownloadTables(tables, cred, std::move(result_callback));
+   }
+
 
    void CtDatasetMgr::asyncRetrieveLabelImage(uint64_t wine_id, ImageResultCallback result_callback)
    {

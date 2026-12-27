@@ -112,8 +112,8 @@ namespace ctb::app
 
    void MainFrame::notifySuccess(std::string_view title, std::string_view message)
    {
-      wxNotificationMessage notification{ wxFromSV(title), wxFromSV(message), this, wxICON_INFORMATION };
-      notification.Show(wxNotificationMessage::Timeout_Auto);
+      (void)title;
+      (void)message;
    }
 
 

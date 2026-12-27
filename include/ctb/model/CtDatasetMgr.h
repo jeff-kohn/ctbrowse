@@ -121,6 +121,15 @@ namespace ctb
       void asyncDownloadTable(TableId table_id, const CredentialWrapper& cred, TableResultCallback notify_callback);
 
 
+      /// @brief Download multiple tables from CellarTracker.com concurrently in the background and save them to the data
+      ///        folder, overwriting existing files. The callback is invoked once, after all downloads have finished.
+      ///
+      /// The result map has one entry per requested table (duplicate ids are only downloaded once). A failed download
+      /// doesn't affect the others; its entry contains the error. Tables whose download was canceled (e.g. by shutdown)
+      /// have an error with Category::OperationCanceled. The span only needs to be valid for the duration of this call.
+      void asyncDownloadTables(std::span<const TableId> tables, const CredentialWrapper& cred, MultiTableResultCallback result_callback);
+
+
       /// @brief Download multiple tables from CellarTracker.com in the background and save it to the data folder,
       ///        overwriting existing files.
       template<rng::input_range RngT> requires std::same_as<rng::range_value_t<RngT>, TableId>

@@ -50,7 +50,7 @@ namespace ctb::app
       ///
       auto OnExit() -> int override;
 
-
+      /// @brief provides access to the dataset manager object
       auto getDatasetManager() noexcept -> CtDatasetMgr&
       {
          return *m_dataset_mgr;
@@ -92,8 +92,11 @@ namespace ctb::app
          return *(std::forward<Self>(self).m_settings);
       }
 
-      void fireShutdown();
+      /// @brief Creates a toast notification with the specified message.
+      void createNotification(std::string_view title, std::string_view message, int flags = wxICON_INFORMATION) const;
 
+      /// @brief Called to signal that main window is close and the app needs to start shutdown/cleanup of background processes.
+      void fireShutdown();
 
    private:
       using AppSettingsPtr = std::unique_ptr<AppSettings>;

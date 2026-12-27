@@ -40,50 +40,133 @@ namespace ctb::async
    }
 
 
+   // Defined before its first use because the return type is deduced.
+   auto DatasetMgrAsyncImpl::sndDownloadTable(TableId table_id, const CredentialWrapper& cred)
+   {
+      // Starts with the HTTP request (initiated on the io thread). The glaze request itself can't be canceled, but every
+      // scheduler hop after it is a cancellation point once a stop is requested. The request URL is built here, when the
+      // sender is created, so cred doesn't need to outlive this call. UTF-8 conversion runs on the cpu pool, since it's
+      // too expensive for the single io thread.
+      return starts_on(m_io_pool.get_scheduler(), m_http_client.asyncDownloadTable(table_id, cred, use_sender))
+           | continues_on(m_cpu_pool.get_scheduler())
+           | then(validateHttpResponse)
+           | then(
+                [table_id](auto response)
+                {
+                   return createRawTableFromResponse(response, table_id);
+                })
+           | then(convertTableToUtf8)
+
+           | continues_on(m_io_pool.get_scheduler())
+           | let_value(
+                [this](RawTableData& table)
+                {
+                   std::string table_path = getTablePath(m_table_folder, table.table_id).generic_string();
+                   return m_io_pool.sndWriteFile(move(table_path), table.data);   // safe - let_value guarantees lifetime of table
+                })
+
+           | then(
+                [table_id](IoManager::WriteFileResult bytes_written) -> TableResult
+                {
+                   if (!bytes_written) return std::unexpected{ move(bytes_written.error()) };
+
+                   SPDLOG_DEBUG("Successfully downloaded table '{}'.", getTableDescription(table_id));
+                   return TableDownloadInfo{ .table_id = table_id, .file_size = *bytes_written };
+                })
+
+           // Report failures as a value rather than through the error channel, so that in a batch one failed table doesn't
+           // affect the others (and so the sender can be passed to stdexec::spawn, which doesn't accept senders that can fail).
+           | upon_error(
+                [](std::exception_ptr ep) noexcept -> TableResult
+                {
+                   return std::unexpected{ packageError(ep) };
+                });
+   }
+
+
    void DatasetMgrAsyncImpl::asyncDownloadTable(TableId table_id, const CredentialWrapper& cred, TableResultCallback notify_callback)
    {
-      // The whole operation is a single pipeline tracked by m_job_scope, starting with the HTTP request (initiated on the
-      // io thread). The glaze request itself can't be canceled, but the scope waits for it to finish, and every scheduler
-      // hop after it is a cancellation point once shutdown is requested. The request URL is built when the sender is
-      // created, so cred doesn't need to outlive this call.
-      //
-      // Separate callback copies for the value and error paths: operands of the | chain aren't sequenced, so two lambdas
-      // must not copy-from and move-from the same variable.
-      auto error_callback = notify_callback;
-      auto pipeline = starts_on(m_io_pool.get_scheduler(), m_http_client.asyncDownloadTable(table_id, cred, use_sender))
-                    | continues_on(m_cpu_pool.get_scheduler())
-                    | then(validateHttpResponse)
-                    | then(
-                         [table_id](auto response)
-                         {
-                            return createRawTableFromResponse(response, table_id);
-                         })
-                    | then(convertTableToUtf8)
-
-                    | continues_on(m_io_pool.get_scheduler())
-                    | let_value(
-                         [this](RawTableData& table) mutable
-                         {
-                            std::string table_path = getTablePath(m_table_folder, table.table_id).generic_string();
-                            return m_io_pool.sndWriteFile(move(table_path), table.data);   // safe - let_value guarantees lifetime of table
-                         })
-
-                    | continues_on(m_cpu_pool.get_scheduler())
-                    | then(
-                         [table_id, callback = move(notify_callback)]([[maybe_unused]] IoManager::WriteFileResult bytes_written) mutable
-                         {
-                            SPDLOG_DEBUG("Successfully downloaded table '{}'.", getTableDescription(table_id));
-                            callback(TableDownloadInfo{ .table_id = table_id, .file_size = bytes_written.value_or(0) });
-                         })
-
-                    | let_error(
-                         [this, callback = move(error_callback)](std::exception_ptr ep) mutable noexcept
-                         {
-                            // returns a nested error pipeline that ensures callback happens on cpu_pool and doesn't throw
-                            return safeErrorCallback(callback, ep);
-                         });
+      // sndDownloadTable() reports failure as a value, so the callback receives either outcome via then(). If the callback
+      // itself throws, TaskScope logs it (it isn't invoked a second time).
+      auto pipeline = sndDownloadTable(table_id, cred) | continues_on(m_cpu_pool.get_scheduler()) | then(move(notify_callback));
 
       m_job_scope.spawn(move(pipeline), "downloadTable");
+   }
+
+
+   namespace
+   {
+      /// @brief Runs a set of table downloads concurrently, and completes with all of their results once every one of them
+      ///        has finished.
+      ///
+      /// Each sender must complete with set_value(TableResult) or set_stopped(), never set_error (see sndDownloadTable()),
+      /// so one failed download doesn't affect the others. A download that's canceled has an OperationCanceled error in its
+      /// map entry. The senders are created by the caller, so the credential used to build their request URLs doesn't
+      /// need to be kept alive (or copied) for the duration of the batch.
+      template<stdexec::sender SenderT>
+      auto sndRunTableDownloads(std::map<TableId, SenderT> downloads) -> exec::task<MultiTableResult>
+      {
+         // Every entry is added up front, before any download starts, so no synchronization is needed. join() makes all of those
+         // writes visible here. A download that's canceled before it completes leaves its entry with this default value.
+         MultiTableResult results{};
+         for (const auto& table_id : downloads | vws::keys)
+         {
+            results.try_emplace(table_id,
+                                std::unexpected{ Error{ constants::ERROR_STR_OPERATION_CANCELED, Error::Category::OperationCanceled } });
+         }
+
+         // Work spawned into the scope only sees the scope's stop source, so forward our own stop token (i.e. m_job_scope's)
+         // to it. Declared after scope so it's destroyed first.
+         stdexec::counting_scope scope{};
+         auto stop_link = linkStopRequest(co_await stdexec::read_env(stdexec::get_stop_token), scope);
+
+         for (auto& [table_id, download] : downloads)
+         {
+            auto& result = results.at(table_id);
+
+            // spawn() can throw (e.g. bad_alloc). Record that against this table and keep going, so we always reach
+            // join(): destroying a counting_scope that has been used but not joined terminates the program.
+            try
+            {
+               stdexec::spawn(move(download)
+                                 | then(
+                                    [&result](TableResult table_result) noexcept
+                                    {
+                                       result = move(table_result);
+                                    }),
+                              scope.get_token());
+            }
+            catch (...)
+            {
+               result = std::unexpected{ packageError() };
+            }
+         }
+
+         co_await scope.join();
+         co_return results;
+      }
+
+   }   // namespace
+
+
+   void DatasetMgrAsyncImpl::asyncDownloadTables(std::span<const TableId> table_ids,
+                                                 const CredentialWrapper& cred,
+                                                 MultiTableResultCallback notify_callback)
+   {
+      // Build the download senders now, while cred is valid (each one only holds its request URL). Keying them by table
+      // also collapses any duplicate table ids into a single download.
+      using DownloadSender = decltype(sndDownloadTable(TableId{}, cred));
+      std::map<TableId, DownloadSender> downloads{};
+      for (auto table_id : table_ids)
+      {
+         if (!downloads.contains(table_id)) downloads.emplace(table_id, sndDownloadTable(table_id, cred));
+      }
+
+      // The task resumes on the scheduler it was started on, so the callback is invoked on the cpu pool. m_job_scope's stop
+      // token is forwarded to the task, which forwards it to the individual downloads.
+      auto pipeline = starts_on(m_cpu_pool.get_scheduler(), sndRunTableDownloads(move(downloads))) | then(move(notify_callback));
+
+      m_job_scope.spawn(move(pipeline), "downloadTables");
    }
 
 

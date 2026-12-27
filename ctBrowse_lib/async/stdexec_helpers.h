@@ -60,4 +60,24 @@ namespace ctb::async
                 });
    }
 
+
+   /// @brief Forwards a stop request from a stop token to target.request_stop() for as long as the returned object is
+   ///        alive.
+   ///
+   /// Useful for linking a nested scope (e.g. a local stdexec::counting_scope) or stop source to the stop token of the
+   /// operation that owns it, since work spawned into a scope only sees the scope's own stop source. If a stop has
+   /// already been requested, target.request_stop() is called immediately. The returned object isn't movable, so bind it
+   /// to a local variable (guaranteed copy elision), declared *after* target so it's destroyed first.
+   /// @param token  - the stop token to observe
+   /// @param target - object with a noexcept-callable request_stop(), which must outlive the returned object
+   template<stdexec::stoppable_token TokenT, typename StoppableT>
+   [[nodiscard]] auto linkStopRequest(TokenT token, StoppableT& target)
+   {
+      auto on_stop = [&target]() noexcept
+      {
+         target.request_stop();
+      };
+      return stdexec::stop_callback_for_t<TokenT, decltype(on_stop)>{ std::move(token), on_stop };
+   }
+
 }   // namespace ctb::async

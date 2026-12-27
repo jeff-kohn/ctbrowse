@@ -4,6 +4,7 @@
 #include "app_constants.h"
 #include "wx_helpers.h"
 
+#include <ctb/CredentialWrapper.h>
 #include <ctb/tables/table_data.h>
 #include <string>
 #include <string_view>
@@ -120,6 +121,12 @@ namespace ctb::app
          std::vector<TableId> sync_tables{ std::from_range, std::forward<RngT>(tables) };
          m_settings.default_sync_tables.swap(sync_tables);
       }
+
+      /// @brief retrieve the saved credential for connecting to CT website, if it exists.
+      /// @param prompt_if_missing - if true and no saved credential is found, the user will be
+      ///                            prompted interactively to provide one.
+      /// @return the requested credential if successful, a ctb::Error if not.
+      auto getCtCredential(bool prompt_if_missing = false) -> CredentialResult;
 
       /// @brief Get the current config object. This should go away once we move the rest of the settings into this class so we
       /// can just put everything into a json file.

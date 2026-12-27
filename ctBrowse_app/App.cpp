@@ -9,11 +9,13 @@
 #include "App.h"
 #include "CtCredentialManager.h"
 #include "MainFrame.h"
+#include "table_sync_helpers.h"
 
 #include <ctb/model/CtDatasetMgr.h>
 
 #include <wx/fileconf.h>
 #include <wx/msgdlg.h>
+#include <wx/notifmsg.h>
 #include <wx/stdpaths.h>
 #include <wx/xrc/xmlres.h>
 
@@ -71,6 +73,8 @@ namespace ctb::app
       {
          if (!wxApp::OnInit()) return false;
 
+         wxNotificationMessage::MSWUseToasts(constants::APP_NAME_SHORT, "jsk.ctBrowse");
+
          m_main_frame = MainFrame::create();
          m_main_frame->Show();
          SetTopWindow(m_main_frame);
@@ -80,6 +84,16 @@ namespace ctb::app
             {
                wxPostEvent(m_main_frame, wxMenuEvent{ wxEVT_MENU, settings().getStartupCollectionCmd() });
             });
+
+         if (settings().isStartupSyncEnabled() and !settings().getDefaultSyncTables().empty())
+         {
+            auto cred = settings().getCtCredential(false);
+            if (cred)
+            {
+               getDatasetManager().asyncDownloadTables(settings().getDefaultSyncTables(), *cred, &multiTableDownloadCallback);
+               
+            }
+         }
          return true;
       }
       catch (...)
@@ -158,6 +172,13 @@ namespace ctb::app
    void App::displayInfoMessage(const std::string& msg, const std::string& title /*= constants::APP_NAME_SHORT*/) const
    {
       wxMessageBox(msg, title, wxICON_INFORMATION | wxOK, m_main_frame);
+   }
+
+
+   void App::createNotification(std::string_view title, std::string_view message, int flags) const
+   {
+      wxNotificationMessage notification{ wxFromSV(title), wxFromSV(message), getMainWindow(), flags };
+      notification.Show(wxNotificationMessage::Timeout_Auto);
    }
 
 

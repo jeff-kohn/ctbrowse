@@ -3,12 +3,13 @@
 #include "ctb/tables/table_data.h"
 #include <expected>
 #include <functional>
+#include <map>
 
 
 namespace ctb
 {
-   // Callback contract for CtDatasetMgr's async operations (asyncDownloadTable, asyncRetrieveLabelImage,
-   // asyncCheckBrowserLogin):
+   // Callback contract for CtDatasetMgr's async operations (asyncDownloadTable, asyncDownloadTables,
+   // asyncRetrieveLabelImage, asyncCheckBrowserLogin):
    //
    //  - Callbacks are invoked on a background thread. UI code must marshal results to the UI thread (e.g. CallAfter).
    //  - Each callback is invoked at most once per operation, with either a value or a ctb::Error. An Error with
@@ -28,6 +29,10 @@ namespace ctb
    // Used for downloading table files, expected value is the contents of the file
    using TableResult         = std::expected<TableDownloadInfo, ctb::Error>;
    using TableResultCallback = copyable_function<void(TableResult) const>;
+
+   // Used for downloading a batch of table files. Contains one result per requested table, keyed by table.
+   using MultiTableResult         = std::map<TableId, TableResult>;
+   using MultiTableResultCallback = copyable_function<void(MultiTableResult) const>;
 
 
    /// @brief Notification message that ges  sent via callback after a label image is downloaded

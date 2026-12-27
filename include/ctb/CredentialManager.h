@@ -116,7 +116,7 @@ namespace ctb
             });
       }
 
-      /// @brief Load the requested credential from persistent storage if available, optionally prompting user if not found.
+      /// @brief Load the requested credential from persistent storage if available
       ///
       /// @param cred_name - the name of the credential to load
       /// @return The requested credential if successful, a ctb::Error if unsuccessful.

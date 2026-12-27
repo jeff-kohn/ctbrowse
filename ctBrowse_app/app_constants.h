@@ -226,8 +226,8 @@ namespace ctb::constants
    inline constexpr const char* FMT_ERROR_STR_WEB_CLIENT_REQUEST_REJECTED = "Web client rejected request for url '{}'";
    inline constexpr const char* FMT_ERROR_STR_INVALID_DETAIL_VIEW         = "No DetailsView factory for table id '{}'";
 
-   inline constexpr const char* CT_COOKIE_SECRET_NAME           = "CTSession";
-   inline constexpr const char* URL_ABOUT_BLANK                 = "about:blank"; 
+   inline constexpr const char* FMT_TABLE_DOWNLOAD_SUCCESSFUL_TOAST       = "Successfully downloaded the following tables:\n{}";
+   inline constexpr const char* FMT_TABLE_DOWNLOAD_FAILED_TOAST           = "Failed to download the following tables:\n{}\nSee log file for more details";
 
    // to make the linters happy, not that it actually improves maintainability.
    inline constexpr int pix_20  = 20;

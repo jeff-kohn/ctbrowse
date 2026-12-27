@@ -11,6 +11,8 @@
 #include "async/TaskScope.h"
 #include <exec/static_thread_pool.hpp>
 
+#include <span>
+
 namespace ctb::async
 {
 
@@ -49,6 +51,12 @@ namespace ctb::async
 
       /// @brief download a table file from CT website
       void asyncDownloadTable(TableId table_id, const CredentialWrapper& cred, TableResultCallback notify_callback);
+
+
+      /// @brief download multiple table files from CT website concurrently, then invoke the callback once with all results
+      ///
+      /// A failed download doesn't affect the others. The result contains one entry per (distinct) requested table.
+      void asyncDownloadTables(std::span<const TableId> table_ids, const CredentialWrapper& cred, MultiTableResultCallback notify_callback);
 
 
       /// @brief download a label image from CT website
@@ -111,6 +119,13 @@ namespace ctb::async
 
       /// @brief Get the file contents for the specified wine label.
       exec::task<ImageFileContents> sndGetLabelImage(uint64_t wine_id) noexcept(false);
+
+      /// @brief Sender that downloads a table file and saves it to the table folder.
+      ///
+      /// Completes with set_value(TableResult): failures are reported as an unexpected ctb::Error rather than through
+      /// the error channel, so one failed table doesn't cancel the others in a batch. Completes stopped if canceled.
+      /// The request URL is built when the sender is created, so cred doesn't need to outlive this call.
+      auto sndDownloadTable(TableId table_id, const CredentialWrapper& cred);
    };
 
 }   // namespace ctb::async

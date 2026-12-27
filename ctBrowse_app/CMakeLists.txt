@@ -43,6 +43,7 @@ target_sources(${TARGET_NAME}
      "app_constants.h"
      "AppSettings.cpp"
      "AppSettings.h"
+     "table_sync_helpers.h"
      "CtCredentialManager.cpp"
      "CtCredentialManager.h"
      "CtDatasetExportOptions.cpp"

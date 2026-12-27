@@ -1,5 +1,7 @@
 #include "AppSettings.h"
 
+#include "CtCredentialManager.h"
+
 #include <ctb/json_serialization.h>
 #include <ctb/utility.h>
 
@@ -25,6 +27,24 @@ namespace ctb::app
                                                 wxCONFIG_USE_LOCAL_FILE | wxCONFIG_USE_SUBDIR);
       wxConfigBase::Set(cfg.release());
       load();
+   }
+
+
+   auto AppSettings::getCtCredential(bool prompt_if_missing) -> CredentialResult
+   {
+      CtCredentialManager cred_mgr{};
+      const auto*         cred_name   = constants::CELLARTRACKER_DOT_COM;
+      auto                prompt_msg  = ctb::format(constants::FMT_CREDENTIALDLG_PROMPT_MSG, cred_name);
+
+      if (prompt_if_missing)
+      {
+         auto cred = cred_mgr.loadCredential(cred_name, prompt_msg, true);
+         if (cred) cred_mgr.saveCredential(*cred);
+         return cred;
+      }
+      else{
+         return cred_mgr.loadCredential(cred_name);
+      }
    }
 
 
