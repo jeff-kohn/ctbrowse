@@ -20,7 +20,7 @@ namespace ctb::app
 
    void CtDataViewModel::setDataset(const IDataset* dataset)
    {
-      m_dataset = std::move(dataset);
+      m_dataset = dataset;
       reQuery();
    }
 

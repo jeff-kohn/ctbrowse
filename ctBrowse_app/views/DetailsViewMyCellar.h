@@ -31,7 +31,7 @@ namespace ctb::app
       }
 
    protected:
-      DetailsViewMyCellar(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
+      explicit DetailsViewMyCellar(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
       {}
 
       DECLARE_DATASET_WINDOW_FACTORY;

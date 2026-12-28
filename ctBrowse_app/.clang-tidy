@@ -1,6 +1,10 @@
 Checks: "clang-diagnostic-*,cppcoreguidelines-*,modernize-*,cert-*, bugprone-*, readability-*, \
+  google-explicit-constructor, \
+  performance-move-const-arg, \
+  performance-move-constructor-init, \
   -cppcoreguidelines-owning-memory, \
   -bugprone-easily-swappable-parameters, \
+  -bugprone-signed-bitwise, \
   -clang-analyzer-optin.core.EnumCastOutOfRange, \
   -cppcoreguidelines-avoid-const-or-ref-data-members, \
   -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access, \
@@ -20,7 +24,12 @@ Checks: "clang-diagnostic-*,cppcoreguidelines-*,modernize-*,cert-*, bugprone-*, 
   -readability-make-member-function-const, \
   -readability-use-anyofallof, \
   -bugprone-throwing-static-initialization,-cert-err58-cpp, \  
-  -readability-named-parameter"
+  -readability-named-parameter, \
+  -readability-redundant-qualified-alias,\
+  -readability-redundant-lambda-parameter-list, \
+  -readability-redundant-parentheses, \
+  -cppcoreguidelines-avoid-do-while, \
+  -readability-trailing-comma"
 
 
 WarningsAsErrors: ''
@@ -57,4 +66,9 @@ CheckOptions:
 
 ExcludeHeaderFilterRegex: '.*/(3rdParty|build)/.*'
 HeaderFilterRegex:        '.*[/\\][^/\\]*(ctBrowse|ctb)[^/\\]*[/\\].*'
-ExtraArgsBefore: ['--driver-mode=cl']
+
+# Disable clang's typo correction. When a TU has compile errors (e.g. clang-tidy parsing without the PCH),
+# clang attaches "did you mean X?" fix-its to them, and 'run-clang-tidy -fix' applies them, silently replacing
+# valid identifiers with unrelated look-alikes (wxStaticBoxSizer -> wxStaticBoxBase, etc).
+# (Must be in ExtraArgsBefore: ExtraArgs are appended after the '--' in compile_commands.json and get treated as file names.)
+ExtraArgsBefore: ['--driver-mode=cl', '-Xclang', '-fno-spell-checking']

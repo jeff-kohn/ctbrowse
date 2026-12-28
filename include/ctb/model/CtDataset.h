@@ -77,7 +77,7 @@ namespace ctb
 
       /// @brief Returns the saved collection name.
       ///
-      /// defaults to getTableDescription()
+      /// defaults to getTableDescription() but can be overridden with a custom value for a specific configuration.
       ///
       /// @return A reference to the collection name string.
       auto getCollectionName() const -> const std::string& override
@@ -90,6 +90,11 @@ namespace ctb
       void setCollectionName(std::string_view name) override
       {
          m_collection_name = name;
+      }
+
+      auto getAvailableFields() const -> std::vector<Prop> override
+      {
+         return Traits::Schema | vws::keys | rng::to<std::vector>();
       }
 
       /// @brief Retrieves a short text summary of the data in the table
@@ -450,7 +455,7 @@ namespace ctb
       auto advanceRow(int32_t increment) noexcept -> bool override
       {
          auto new_pos = m_current_row + increment;
-         if (new_pos < rowCount())
+         if (new_pos >= 0 and new_pos < rowCount())
          {
             m_current_row = new_pos;
             return true;
@@ -563,14 +568,17 @@ namespace ctb
          }
       }
 
-      bool applySubStringFilter(const SubStringFilter& search_filter)
+      bool applySubStringFilter(SubStringFilter search_filter)
       {
          // clear any existing substring filter first, since we can only have one at a time. The
          // new filter will be applied if there are any matches. If no matches, substring filter
          // will be cleared (we don't restore old one because previous search text is no longer
          // in the toolbar, which would be confusing).
-         m_substring_filter = {};
-         applyFilters();
+         if (m_substring_filter.has_value())
+         {
+            m_substring_filter = {};
+            applyFilters();
+         }
          auto filtered = vws::all(*m_current_view)
                        | vws::filter(search_filter)
                        | vws::transform(
@@ -584,13 +592,14 @@ namespace ctb
          m_substring_filter = search_filter;
          m_filtered_data.swap(filtered);
          m_current_view = &m_filtered_data;
+         m_current_row  = 0;
          return true;
       }
 
       void sortData()
       {
          // the fact that our TableSorter class deals with PropertyMaps is a problem, because we actually need to
-         // sort a vector<Recordc>. But that would make a table-neutral CtTableSort impossible. So we have to use an
+         // sort a vector<Record>. But that would make a table-neutral CtTableSort impossible. So we have to use an
          // adapter to allow us to use the sorter object.
          auto sort_adapter = [this](const Record& rec1, const Record& rec2) -> bool
          {

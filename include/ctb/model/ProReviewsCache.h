@@ -29,7 +29,7 @@ namespace ctb
    class ProReviewsCache
    {
    public:
-      ProReviewsCache(const ProReviewsCacheTable& tbl)
+      explicit ProReviewsCache(const ProReviewsCacheTable& tbl)
       {
          loadCache(tbl);
       }
@@ -56,9 +56,6 @@ namespace ctb
          swap(m_scores,        other.m_scores);
          swap(m_drink_windows, other.m_drink_windows);
       }
-
-      auto getCtDrinkWindow(uint64_t wine_id) const -> std::string;
-
 
       /// @brief Load cache data from the supplied table, replacing any existing data.
       /// @param tbl 

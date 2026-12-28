@@ -1,6 +1,6 @@
 #pragma once
 
-#include "App.h"
+#include "app_constants.h"
 
 #include <ctb/CredentialManager.h>
 
@@ -15,7 +15,10 @@ namespace ctb::app
       auto credentialExists(std::string_view cred_name) -> bool;
 
       [[nodiscard]] auto loadCredential(std::string_view cred_name) -> CredentialResult;
-      [[nodiscard]] auto saveCredential(CredentialWrapper& cred) -> bool;
+
+      auto saveCredential(CredentialWrapper& cred) -> bool;
+
+      auto deleteCredential(std::string_view cred_name) -> bool;
    };
 
    /// @brief wxWidgets-derived implementation of ctb::CredentialPromptFunc
@@ -30,4 +33,5 @@ namespace ctb::app
    ///        storage and interactive logon prompting.
    ///
    using CtCredentialManager = CredentialManager<CtCredentialPromptFunc, CtCredentialPersist>;
+
 }   // namespace ctb::app

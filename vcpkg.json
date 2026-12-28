@@ -26,7 +26,12 @@
       ]
     },
     "spdlog",
-    "stdexec"
+    {
+      "name": "stdexec",
+      "features": [
+        "asio-standalone"
+      ]
+    }
   ],
-  "builtin-baseline": "39344dff01c5a5a0134caf2624cdd492f05d30ea"
+  "builtin-baseline": "0b14ddd0667ab8d95dc47ecc7d175ae066a7faff"
 }

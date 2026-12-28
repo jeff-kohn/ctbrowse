@@ -1,6 +1,5 @@
 #include "MultiValueFilterTreeCtrl.h"
 
-#include <ctb/interfaces/IDatasetEventSink.h>
 #include <ctb/interfaces/IDatasetEventSource.h>
 
 #include <wx/artprov.h>

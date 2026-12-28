@@ -1,6 +1,13 @@
+/*********************************************************************
+ * @file       app_constants.h
+ *
+ * @brief      Defines constants used by the ctBrowse app (UI strings, resource names, etc.).
+ *
+ * @copyright  Copyright © 2024 Jeff Kohn. All rights reserved.
+ *********************************************************************/
 #pragma once
 
-// clang-format on
+// clang-format off
 namespace ctb::constants
 {
    inline constexpr const char* APP_NAME_LONG                     = "ctBrowse for Windows";
@@ -19,12 +26,14 @@ namespace ctb::constants
    inline constexpr const char* CMD_FILE_OPEN_TIP                   = "Open saved collection settings";
    inline constexpr const char* CMD_FILE_SAVE_LBL                   = "&Save Collection...";
    inline constexpr const char* CMD_FILE_SAVE_TIP                   = "Save the current  collection settings to file";
-   inline constexpr const char* CMD_FILE_SETTINGS_LBL               = "&Settings...";
-   inline constexpr const char* CMD_FILE_SETTINGS_TIP               = "Configure app settings";
+   inline constexpr const char* CMD_FILE_PREFERENCES_LBL            = "&Preferences...";
+   inline constexpr const char* CMD_FILE_PREFERENCES_TIP            = "Configure app preferences and settings";
    inline constexpr const char* CMD_EDIT_REFRESH_DATA_LBL           = "&Refresh Collection Data\tCtrl+R";
    inline constexpr const char* CMD_EDIT_REFRESH_DATA_TIP           = "Reload the current collection's data";
    inline constexpr const char* CMD_EDIT_CLEAR_FILTERS_LBL          = "Clear Filters";
    inline constexpr const char* CMD_EDIT_CLEAR_FILTERS_TIP          = "Remove all active data filters.";
+   inline constexpr const char* CMD_EDIT_EXPORT_DATA                = "Export Data\tCtrl+Shift+E";
+
    inline constexpr const char* CMD_COLLECTION_BOTTLE_INVENTORY_LBL = "&Bottle Inventory\tCtrl+B";
    inline constexpr const char* CMD_COLLECTION_BOTTLE_INVENTORY_TIP = "View Individual Bottle Inventory";
    inline constexpr const char* CMD_COLLECTION_CONSUMED_LBL         = "&Consumed Wine History";
@@ -78,34 +87,19 @@ namespace ctb::constants
    inline constexpr const char* CMD_FILTER_TREE_INVERT_LBL          = "&Invert Selection";
    inline constexpr const char* CMD_FILTER_TREE_INVERT_TIP          = "Invert the filter values selected for this filter.";
 
-   inline constexpr const char* CONFIG_PATH_DATA_FOLDERS            = "/Preferences/DataFolders";
-   inline constexpr const char* CONFIG_VAL_LABEL_CACHE_DIR          = "LabelCacheDir";
-
-   inline constexpr const char* CONFIG_PATH_PREFERENCES             = "/Preferences";
-   inline constexpr const char* CONFIG_VAL_USE_HEADLESS_BROWSER     = "UseHeadlessBrowser";
-
-   inline constexpr const char* CONFIG_PATH_PREFERENCE_DATASYNC     = "/Preferences/DataSync";                                                                
-   inline constexpr const char* CONFIG_VAL_DEFAULT_SYNC_TABLES      = "DefaultSyncTables";
-   inline constexpr const char* CONFIG_VAL_SYNC_ON_STARTUP          = "SyncOnStartup";
-
-   inline constexpr const char* CONFIG_PATH_GRID_OPTIONS            = "/Preferences/GridOptions";
-   inline constexpr const char* CONFIG_VAL_DEFAULT_IN_STOCK_ONLY    = "DefaultInStockOnly";
-                                                                    
    inline constexpr const char* ERROR_WINDOW_CREATION_FAILED        = "Window creation failed. You may need to restart the app.";
 
    inline constexpr const char* FMT_CREDENTIALDLG_PROMPT_MSG        = "Enter the username and password for {}:";
-   inline constexpr const char* FMT_CREDENTIALDLG_REPROMPT_MSG      = "Authentication failed. Re-enter username and password for {}:";
    inline constexpr const char* CREDENTIALDLG_LBL_USERNAME          = "&Username:";
    inline constexpr const char* CREDENTIALDLG_LBL_PASSWORD          = "&Password:";
    inline constexpr const char* CREDENTIALDLG_LBL_SAVE              = "&Save Credential";
    inline constexpr const char* FMT_CREDENTIALDLG_LBL_TITLE         = "{} Login";
                                                                     
-   inline constexpr const char* FMT_DEFAULT_OPTIONS_SAVED_MSG       = "New default options saved for collection '{}'";
    inline constexpr const char* FMT_LBL_FILTERS_SELECTED            = "{}  ({} selected)";
-   inline constexpr const char* FMT_STATUS_TABLE_DOWNLOADED         = "Successfully downloaded '{}'.";
-   inline constexpr const char* FMT_STATUS_TABLE_DOWNLOADING        = "Downloading file '{}'...";
-   inline constexpr const char* FMT_TITLE_TYPED_ERROR               = "{} Error";
-                                                                    
+   inline constexpr const char* FMT_EXPORT_DATASET_TITLE            = "Export Dataset '{}'";
+   inline constexpr const char* FMT_DEFAULT_BROWSER_DATA_PATH       = R"(%LOCALAPPDATA%\{}\WebView)";
+   inline constexpr const char* DEFAULT_BROWSER_EXE_PATH            = R"(%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe)";
+
    inline constexpr const char* INFO_MSG_NO_MATCHING_ROWS           = "No rows matched the search text.";
    inline constexpr const char* ERROR_USER_CANCELED                 = "User canceled operation.";
    inline constexpr const char* NO_SCORE                            = " --";
@@ -163,7 +157,6 @@ namespace ctb::constants
    inline constexpr const char* LBL_PRO_SCORES                    = "Pro Scores:";
    inline constexpr const char* LBL_PURCHASED                     = "Purchased:";
    inline constexpr const char* LBL_SCORES                        = "Scores";
-   inline constexpr const char* LBL_SEARCH                        = "&Search";
    inline constexpr const char* LBL_SIZE                          = "Size:";
    inline constexpr const char* LBL_SORT_ASCENDING                = "Ascending";
    inline constexpr const char* LBL_SORT_DESCENDING               = "Descending";
@@ -173,10 +166,14 @@ namespace ctb::constants
    inline constexpr const char* LBL_TAG_NAME                      = "Tag Name";
    inline constexpr const char* LBL_TASTING_NOTE                  = "Tasting Note";
    inline constexpr const char* LBL_TASTING_CT_SUMMARY            = "CT Stats:";
+   inline constexpr const char* LBL_TARGET_FILE_PATH              = "Target File &Path:";
+   inline constexpr const char* LBL_SAVE_EXPORT_DATASET_DEFAULT   = "Save as &Default for this Collection";
 
    inline constexpr const char* LBL_VALUATION                     = "Valuation";
    inline constexpr const char* LBL_VARIETAL                      = "Master Varietal:";
    inline constexpr const char* LBL_VINTAGE                       = "Vintage:";
+
+   inline constexpr const char* LBL_SELECTED_PROPERTIES           = "Properties";
 
    inline constexpr const char* DETAILS_CMD_LINK_NOTE             = "(Opens in default browser)";
    inline constexpr const char* DETAILS_CMD_LINK_WINE_DETAILS     = "View Wine on CellarTracker.com";
@@ -190,20 +187,19 @@ namespace ctb::constants
    inline constexpr const char* RES_NAME_TREE_UNCHECKED_IMG       = "TREE_UNCHECKED_IMG";
 
    inline constexpr int  WX_UNSPECIFIED_VALUE                     = -1;
-   inline constexpr bool CONFIG_VAL_IN_STOCK_FILTER_DEFAULT     = true;
 
    // app-specific error messages.
-   inline constexpr const char* ERROR_STR_LABEL_CACHE_SHUT_DOWN     = "Label cache object is shutting down.";
+   inline constexpr const char* ERROR_STR_NO_EXPORT_PROPS_SELECTED  = "No properties selected. You must select at least one property.";
    inline constexpr const char* ERROR_STR_NO_CONFIG_STORE           = "No configuration store available.";
-   inline constexpr const char* ERROR_STR_ORPHANED_SIZER            = "No configuration store available.";
    inline constexpr const char* ERROR_STR_DETAILS_VIEW_NULL_DATASET = "Creating a details view requires a valid dataset";
-   inline constexpr const char* ERROR_STR_NO_WEBVIEW                = "WebView backend not available, online label image will be disabled";
 
-   inline constexpr const char* FMT_ERROR_STR_WEB_CLIENT_REQUEST_REJECTED = "Web client rejected request for url '{}'";
-   inline constexpr const char* FMT_ERROR_STR_INVALID_DETAIL_VIEW         = "No DetailsView factory for table id '{}'";
+   inline constexpr const char* FMT_ERROR_STR_NO_EXPORT_OPTIONS           = "No export settings found for collection '{}'.";
+   inline constexpr const char* FMT_ERROR_STR_INVALID_DETAIL_VIEW        = "No DetailsView factory for table id '{}'";
 
-   inline constexpr const char* CT_COOKIE_SECRET_NAME           = "CTSession";
-   inline constexpr const char* URL_ABOUT_BLANK                 = "about:blank"; 
+   inline constexpr const char* FMT_TABLE_DOWNLOAD_SUCCESSFUL_TOAST       = "Successfully downloaded the following tables:\n\t{}";
+   inline constexpr const char* FMT_TABLE_DOWNLOAD_FAILED_TOAST           = "Failed to download the following tables:\n\t{}\nSee log file for more details";
+   inline constexpr const char* DATA_SYNC_COMPLETE                        = "Data Sync Completed.";
+   inline constexpr const char* FMT_DATA_SYNC_STARTING                    = "Starting Data Sync for {} Tables.";
 
    // to make the linters happy, not that it actually improves maintainability.
    inline constexpr int pix_20  = 20;
@@ -214,5 +210,4 @@ namespace ctb::constants
 
 
 }  // namespace ctb::constants
-
-// clang-format off
+// clang-format on

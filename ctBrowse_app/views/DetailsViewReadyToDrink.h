@@ -29,7 +29,7 @@ namespace ctb::app
       }
 
    protected:
-      DetailsViewReadyToDrink(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
+      explicit DetailsViewReadyToDrink(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
       {}
 
       DECLARE_DATASET_WINDOW_FACTORY;

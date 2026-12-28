@@ -10,18 +10,15 @@
 #include "App.h"
 #include <ctb/model/DatasetEventHandler.h>
 
-
 #include <wx/event.h>
 #include <wx/frame.h>
 
 #include <memory>
 
 /// forward declare wx classes to avoid header pollution.
-class wxBoxSizer;
 class wxMenu;
 class wxMenuBar;
 class wxSearchCtrl;
-class wxSplitterWindow;
 class wxStatusBar;
 class wxToolBar;
 
@@ -54,13 +51,15 @@ namespace ctb::app
          SetStatusText(ctb::format(fmt_str, std::forward<Args>(args)...));
       }
 
-      void notifySuccess(std::string_view title, std::string_view message);
-
       /// @brief Type alias for a wxMenu smart ptr
       using wxMenuPtr = std::unique_ptr<wxMenu>;
 
       /// @brief Get a popup menu with commands relevant to the selected wine
       auto getWinePopupMenu() const -> wxMenuPtr;
+
+      /// @brief return the TableId of the currently displayed connection, if any
+      /// @return TableId, or std::nullopt if no table is open.
+      auto currentCollection() const -> std::optional<TableId>;
 
    private:
       DatasetMultiView*     m_view{};           // non-owning ptr to main child window
@@ -93,6 +92,8 @@ namespace ctb::app
       void onMenuEditRefreshUpdateUI(wxUpdateUIEvent& event);
       void onMenuEditClearFilters(wxCommandEvent& event);
       void onMenuEditClearFiltersUpdateUI(wxUpdateUIEvent& event);
+      void onMenuEditExportData(wxCommandEvent& event);
+      void onMenuEditExportDataUpdateUI(wxUpdateUIEvent& event);
 
       // Collection menu handlers
       void onMenuCollection(wxCommandEvent&);
@@ -125,7 +126,7 @@ namespace ctb::app
       // implementation details
       void clearSearchFilter();
       void doSearchFilter();
-      auto getDataset(bool throw_on_null = true) -> DatasetPtr;
+      auto getDataset(bool throw_on_null = true) const -> DatasetPtr;
       void setDataset(const DatasetPtr& dataset);
       void updateStatusBarCounts();
 

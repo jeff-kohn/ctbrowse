@@ -69,6 +69,14 @@ namespace ctb
       }
 
 
+      /// @brief closes the channel. Any pending or future coroAwaitEvent() calls complete with a channel_closed error,
+      ///        and postEvent() can no longer deliver events.
+      void close()
+      {
+         m_channel->close();
+      }
+
+
       /// @brief used by client to get/wait for next subscribed event.
       asio::awaitable<BrowserMessage> coroAwaitEvent()
       {
@@ -80,14 +88,14 @@ namespace ctb
       ///        to the channel.
       void postEvent(BrowserMessage msg)
       {
-         const auto& maybe_method = msg.method;
-         if (maybe_method and m_subscribed_events.contains(*maybe_method))
+         if (!msg.method or !m_subscribed_events.contains(*msg.method)) return;
+
+         // The channel only buffers CHANNEL_SIZE events. If it's full, nobody is consuming them fast enough (or at all),
+         // so dropping the event is the right outcome rather than an error.
+         std::string method{ *msg.method };   // copy first: msg is moved into try_send()
+         if (!m_channel->try_send(std::error_code{}, std::move(msg)))
          {
-            if (!m_channel->try_send(std::error_code{}, std::move(msg)))
-            {
-               SPDLOG_DEBUG("Warning: couldn't push BrowserMessage for event {} to channel", *maybe_method);
-               assert(false);
-            }
+            SPDLOG_DEBUG("BrowserEvents: channel for session {} is full, dropping event {}", m_session_id, method);
          }
       }
 

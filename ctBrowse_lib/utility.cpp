@@ -2,6 +2,7 @@
 
 #include <boost/algorithm/string/case_conv.hpp>
 #include <frozen/map.h>
+#include <fmt/std.h>
 
 #include <fstream>
 #include <limits>
@@ -66,6 +67,7 @@ namespace ctb
       if (fs::exists(file_path) && !overwrite)
          throw Error{ Error::Category::FileError, constants::FMT_ERROR_FILE_ALREADY_EXISTS, file_path.generic_string() };
 
+      // NOLINTNEXTLINE (bugprone-signed-bitwise)
       std::ofstream file{ file_path, ios_base::binary | ios_base::trunc | ios_base::out | ios_base::noreplace };
       if (!file) throw Error{ Error::Category::FileError, constants::FMT_ERROR_FILE_OPEN_FAILED, file_path.generic_string() };
 
@@ -87,8 +89,8 @@ namespace ctb
 
       // use binary mode to keep ofstream from inserting extra carriage returns, since
       // we want to preserve whatever line feeds are already in the file
-      auto file_out = openFile<std::ofstream>(file_path, std::ios_base::out | std::ios_base::binary, _SH_DENYRW);
-      file_out.write(text.data(), std::ssize(text));   // NOLINT(bugprone-suspicious-stringview-data-usage)
+      auto file_out = openFile<std::ofstream>(file_path, std::ios_base::out | std::ios_base::binary, _SH_DENYRW); // NOLINT (bugprone-signed-bitwise)
+      file_out.write(text.data(), std::ssize(text));   // NOLINT (bugprone-suspicious-stringview-data-usage)
    }
 
 
@@ -106,6 +108,24 @@ namespace ctb
          return path;
       else
          return path.substr(sep + 1);
+   }
+
+
+   auto enumFilesOfType(std::string_view file_extension, const fs::path& folder) -> std::vector<fs::path>
+   {
+      if (!fs::exists(folder))
+      {
+         SPDLOG_DEBUG("Could not enumerate files of type '{}' because folder '{}' does not exist", file_extension, folder);
+         return {};
+      }
+
+      // clang-format off 
+      return fs::directory_iterator{ folder }
+           | vws::filter( [](const auto& dir_entry)   { return dir_entry.is_regular_file(); })
+           | vws::transform([](const auto& dir_entry) { return dir_entry.path();            })
+           | vws::filter( [&](const auto& path)       { return boost::iequals(file_extension, path.extension().string()); })
+           | rng::to<std::vector>();
+      // clang-format on
    }
 
 
@@ -318,7 +338,7 @@ namespace ctb
 
       for (char ch : encoded_str)
       {
-         auto uch     = static_cast<unsigned char>(ch);  
+         auto uch     = static_cast<unsigned char>(ch);
          int  decoded = decode_table[uch];
          if (decoded == -1) continue;   // Safely skip newlines or invalid chars
 

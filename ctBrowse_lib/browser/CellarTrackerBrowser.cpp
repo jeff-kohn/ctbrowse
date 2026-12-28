@@ -3,17 +3,14 @@
 #include "ctb/utility_chrono.h"
 #include "ctb/utility_http.h"
 
-#include <asio/dispatch.hpp>
-#include <asio/this_coro.hpp>
 #include <boost/algorithm/string/case_conv.hpp>
-#include <exec/asio/use_sender.hpp>
 #include <fmt/chrono.h>
 
 #include <utility>
 
 namespace ctb
 {
-   using namespace senders;
+   using namespace async;
    using namespace asio;
 
    inline auto sndNotReadyError(CellarTrackerBrowser::Status status)
@@ -41,6 +38,12 @@ namespace ctb
    }
 
 
+   bool CellarTrackerBrowser::waitIdle(std::chrono::milliseconds timeout) noexcept(false)
+   {
+      return m_browser->waitIdle(timeout);
+   }
+
+
    auto CellarTrackerBrowser::status() const -> Status
    {
       auto status = std::to_underlying(m_browser->status());
@@ -48,7 +51,7 @@ namespace ctb
    }
 
 
-   AnySender<HttpFileContents> CellarTrackerBrowser::sndDownloadLabel(uint64_t wine_id) noexcept(false)
+   async::AnySender<HttpFileContents> CellarTrackerBrowser::sndDownloadLabel(uint64_t wine_id) noexcept(false)
    {
       if (status() != Status::Ready) return sndNotReadyError(status());
 
@@ -73,7 +76,7 @@ namespace ctb
       };
 
       // execute the lambda coro and return its result as a sender
-      return asSender<HttpFileContents>(m_browser->getExecutor(), asio_coro);
+      return async::sndCoSpawn(m_browser->getExecutor(), move(asio_coro));
    }
 
 
@@ -130,7 +133,7 @@ namespace ctb
 
    namespace
    {
-      constexpr auto LOGGED_IN_STR  = "logged_in:"sv;   // actual return value will be "logged_in:welcome <username>"
+      constexpr auto LOGGED_IN_STR = "logged_in:"sv;   // actual return value will be "logged_in:welcome <username>"
       //constexpr auto LOGGED_OUT_STR = "logged_out"sv;
 
       bool loggedIn(const RuntimeEvalResult& result)
@@ -173,7 +176,7 @@ namespace ctb
    }
 
 
-   AnySender<CellarTrackerBrowser::LoginResult> CellarTrackerBrowser::sndAttemptLogin(CredentialWrapper&& cred) noexcept
+   async::AnySender<CellarTrackerBrowser::LoginResult> CellarTrackerBrowser::sndAttemptLogin(CredentialWrapper&& cred) noexcept
    {
       if (status() != Status::Ready) return sndNotReadyError(status());
 
@@ -191,8 +194,8 @@ namespace ctb
             }
 
             // navigate to login page. If we're already logged in it will redirect to main page
-            static constexpr auto CT_LOGIN_URL   = "https://www.cellartracker.com/password.asp"sv;
-            static constexpr auto CT_DEFAULT_URL = "https://www.cellartracker.com/default.asp"sv;
+            static constexpr std::string_view CT_LOGIN_URL{ constants::URL_CT_LOGIN_FORM };
+            static constexpr auto             CT_DEFAULT_URL = "https://www.cellartracker.com/default.asp"sv;
 
             auto nav_result = co_await m_browser->coroNavigate(session->sessionId(), std::string{ CT_LOGIN_URL });
             boost::to_lower(nav_result.url);
@@ -206,8 +209,11 @@ namespace ctb
             const auto fill_form_js = format(params::FMT_FILL_LOGIN_FORM_JS, cred.username(), cred.password());
 
             SPDLOG_DEBUG("Attempting to fill login form fields...");
-            auto eval_result =
+
+            
+            auto eval_result = // NOLINTNEXTLINE [cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers]
                co_await coroEvalWithRetry(session->sessionId(), fill_form_js, JS_EVAL_RETRY_COUNT, 50ms, JS_EVAL_RETRY_BACKOFF_FACTOR);
+
             if (!eval_result)
             {
                // filling login form will fail if we're already logged in. Try checking login status since we may
@@ -241,7 +247,7 @@ namespace ctb
       };
 
       // execute the lambda coro and return its result as a sender
-      return asSender<LoginResult>(m_browser->getExecutor(), move(asio_coro));
+      return async::sndCoSpawn(m_browser->getExecutor(), move(asio_coro));
    }
 
 
@@ -253,21 +259,13 @@ namespace ctb
                if (el.tagName.toLowerCase() === 'a') return el.href; let img = el.querySelector('img');
                if (img) return img.src; return 'ERROR: no image source found in element'; })())";
 
-
       auto retval = co_await coroEvalWithRetry(session_id, expression);
       SPDLOG_DEBUG("HeadlessBrowser::coroRuntimeEval returned label URL '{}'", retval.result.value);
       co_return retval.result.value;
    }
 
 
-   void CellarTrackerBrowser::checkStatus() noexcept(false)
-   {
-      auto current_status = status();
-      if (current_status != Status::Ready)
-         throw ctb::Error(Error::Category::GeneralError, constants::FMT_ERROR_HEADLESS_BROWSER_INVALID_STATUS, current_status);
-   }
-
-   awaitable<void> ctb::CellarTrackerBrowser::traceHtml(std::string session_id)
+   awaitable<void> ctb::CellarTrackerBrowser::traceHtml([[maybe_unused]] std::string session_id)
    {
 #if SPDLOG_ACTIVE_LEVEL == SPDLOG_LEVEL_TRACE
 
@@ -277,9 +275,6 @@ namespace ctb
 #endif
       co_return;
    }
-
-
-
 
 }   // namespace ctb
 

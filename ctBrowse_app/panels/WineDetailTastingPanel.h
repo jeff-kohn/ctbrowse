@@ -7,8 +7,6 @@
 #include <wx/panel.h>
 
 
-class wxTextCtrl;
-
 namespace ctb::app
 {
    /// @brief A wxPanel-derived class that displays details about a wine, handling dataset events and rendering relevant fields.
@@ -27,7 +25,7 @@ namespace ctb::app
 
       DECLARE_DATASET_WINDOW_FACTORY;
 
-      WineDetailTastingPanel(const DatasetEventSourcePtr& event_source) : WineDetailBasePanel{ event_source }
+      explicit WineDetailTastingPanel(const DatasetEventSourcePtr& event_source) : WineDetailBasePanel{ event_source }
       {}
 
       void addDetails(DetailRows& rows, const DatasetEventSourcePtr& source) override;

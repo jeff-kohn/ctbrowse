@@ -1,6 +1,5 @@
 #pragma once
 #include "ctb/ctb.h"
-#include "ctb/utility.h"
 #include "ScopedHandle.h"
 
 #include <expected>

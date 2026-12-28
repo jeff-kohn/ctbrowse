@@ -29,7 +29,7 @@ namespace ctb::detail
       using Filter         = FilterT;
       using MaybeFilter    = std::optional<Filter>;
       using FilterMap      = std::map<Key, Filter, std::less<>>;
-      using ChangeCallback = std::function<void(void)>;
+      using ChangeCallback = std::function<void()>;
 
 
       /// @brief Adds a filter to the collection if it does not already exist.
@@ -171,7 +171,7 @@ namespace ctb::detail
 
       /// @brief Construct a FilterManager and use the provided callback for change notifications
       /// @throw ctb::Error if dataset == nullptr
-      FilterManager(ChangeCallback callback) noexcept(false) : m_callback{ std::move(callback) }
+      explicit FilterManager(ChangeCallback callback) noexcept(false) : m_callback{ std::move(callback) }
       {}
 
       FilterManager() noexcept                       = default;

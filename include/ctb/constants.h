@@ -13,9 +13,7 @@
 namespace ctb::constants
 {
    inline constexpr const char* CELLARTRACKER_DOT_COM = "CellarTracker.com";
-   inline constexpr const char* URL_CT_DOT_COM        = "https://www.cellartracker.com";
    inline constexpr const char* URL_CT_LOGIN_FORM     = "https://www.cellartracker.com/password.asp";
-   inline constexpr const char* URL_CT_TABLE_LIST     = "https://www.cellartracker.com/list.asp?Table=List";
 
    inline constexpr const char* FMT_URL_CT_ACCEPT_PENDING   = "https://www.cellartracker.com/purchase.asp?iWine={}&iPurchase={}&DeliveryState=delivered&DeliveryDate={:%F}";
    inline constexpr const char* FMT_URL_CT_ADD_TASTING_NOTE = "https://www.cellartracker.com/editnote.asp?iWine={}";
@@ -31,11 +29,7 @@ namespace ctb::constants
    inline constexpr const char* HTML_ELEM_LABEL_PHOTO = "label_photo";
    inline constexpr const char* HTML_ATTR_SRC         = "src";
 
-   inline constexpr const char* CELLARTRACKER_LOGON_CAPTION = "Enter login information for CellarTracker.com:";
-   inline constexpr const char* CT_PASSWORD                 = "CT_PASSWORD";
-   inline constexpr const char* CURRENT_DIRECTORY           = ".";
-   inline constexpr const char* DATA_FILE_EXTENSION         = "csv";
-   inline constexpr int         MAX_ENV_VAR_LENGTH          = 128;
+   inline constexpr const char* CURRENT_DIRECTORY = ".";
 
    // column labels
    inline constexpr const char* DISPLAY_COL_AVAILABLE      = "Ready";
@@ -56,6 +50,7 @@ namespace ctb::constants
    inline constexpr const char* DISPLAY_COL_NOTE           = "Note";
    inline constexpr const char* DISPLAY_COL_PRICE          = "Price";
    inline constexpr const char* DISPLAY_COL_PURCH_DATE     = "Date Purchased";
+   inline constexpr const char* DISPLAY_COL_PURCH_QTY      = "Purchase Qty";
    inline constexpr const char* DISPLAY_COL_QTY            = "Qty";
    inline constexpr const char* DISPLAY_COL_REMAINING      = "Bottles Left";
    inline constexpr const char* DISPLAY_COL_STORE          = "Store";
@@ -91,16 +86,6 @@ namespace ctb::constants
    inline constexpr const char* FILTER_VARIETAL       = "Varietal";
    inline constexpr const char* FILTER_VINTAGE        = "Vintage";
 
-   inline constexpr const char* HTTP_PARAM_TABLE          = "Table";
-   inline constexpr const char* HTTP_PARAM_FORMAT         = "Format";
-   inline constexpr int         HTTP_TIMEOUT_SEC          = 30;
-   inline constexpr const char* HTTP_PARAM_KEY_REFERRER   = "Referrer";
-   inline constexpr const char* HTTP_PARAM_VAL_REFERRER   = "/default.asp";
-   inline constexpr const char* HTTP_PARAM_KEY_USER       = "szUser";
-   inline constexpr const char* HTTP_PARAM_KEY_PASSWORD   = "szPassword";
-   inline constexpr const char* HTTP_PARAM_KEY_USE_COOKIE = "UseCookie";
-   inline constexpr const char* HTTP_PARAM_VAL_USE_COOKIE = "true";
-
    // sort option names
    inline constexpr const char* SORT_OPTION_APPELATION_WINE    = "Appellation, Wine and Vintage";
    inline constexpr const char* SORT_OPTION_LOC_BIN            = "Location, Bin, Wine";
@@ -131,10 +116,9 @@ namespace ctb::constants
    inline constexpr const char* SORT_OPTION_WINE_VINTAGE       = "Wine and Vintage";
    inline constexpr const char* SORT_OPTION_QTY_TOTAL          = "Bottle Count, Wine Name";
 
-   inline constexpr const char* STATUS_DOWNLOAD_CANCELED          = "Download operation canceled.";
-   inline constexpr const char* STATUS_DOWNLOAD_COMPLETE          = "Download operation completed.";
-   inline constexpr const char* STATUS_DOWNLOAD_FAILED            = "Download operation failed.";
-   inline constexpr const char* TITLE_DOWNLOAD_DATA               = "Download Data";
+   inline constexpr const char* TITLE_DOWNLOAD_DATA = "Download Data";
+   inline constexpr const char* TITLE_PREFERENCES   = "ctBrowse Preferences";
+   inline constexpr const char* TITLE_EXPORT_DATA   = "Export Dataset";
 
    // table names
    inline constexpr const char* TABLE_NAME_LIST         = "My Wine Collection";
@@ -155,35 +139,23 @@ namespace ctb::constants
 
    inline constexpr const char* ERROR_STR                        = "Error";
    inline constexpr const char* ERROR_STR_AUTHENTICATION_FAILED  = "Invalid username/password.";
-   inline constexpr const char* ERROR_STR_LABEL_URL_NOT_FOUND    = "Label Image URL not found in HTML.";
    inline constexpr const char* ERROR_STR_OPERATION_CANCELED     = "Operation Canceled.";
    inline constexpr const char* ERROR_STR_DIALOG_TRANSFER_FAILED = "Unexpected error transferring data to/from dialog.";
-   inline constexpr const char* ERROR_STR_DOWNLOAD_AUTH_FAILURE  = "File download canceled, no valid login was provided.";
    inline constexpr const char* ERROR_STR_FILTER_NOT_FOUND       = "Filter object not found, this is a bug!";
-   inline constexpr const char* ERROR_STR_INVALID_INDEX          = "Invalid index";
-   inline constexpr const char* ERROR_STR_INVALID_ROW_INDEX      = "Invalid row index";
-   inline constexpr const char* ERROR_STR_EDITING_NOT_SUPPORTED  = "Editing data is not supported.";
    inline constexpr const char* ERROR_STR_NO_DATASET             = "No Dataset Available!";
    inline constexpr const char* ERROR_STR_NULLPTR_ARG            = "Invalid Parameter (nullptr).";
-   inline constexpr const char* ERROR_STR_INVALID_LABEL_CACHE    = "The label image cache folder must be an valid, existing absolute path (relative path not supported).";
    inline constexpr const char* ERORR_STR_NO_SECRET_STORE       = "Secret Store not available.";
    inline constexpr const char* ERROR_STR_UNKNOWN               = "Unknown Error.";
-   inline constexpr const char* ERROR_STR_UNINITIALIZED_FIELDS  = "Attempt to use field controls before creating and initializing them.";
    inline constexpr const char* ERROR_VAL                       = "#Err#";
-   inline constexpr const char* FMT_ERROR_CURL_ERROR            = "The operation failed with CURL error {}";
+   inline constexpr const char* FMT_ERROR_CSV_PARSE_FAILED      = "Parsing CSV file '{}' failed. {}";
    inline constexpr const char* FMT_ERROR_FILE_NOT_FOUND        = "File '{}' was not found.";
    inline constexpr const char* FMT_ERROR_FILE_ALREADY_EXISTS   = "File '{}' already exists and will not be overwritten.";
    inline constexpr const char* FMT_ERROR_FILE_OPEN_FAILED      = "File '{}' could not be opened.";
    inline constexpr const char* FMT_ERROR_FILE_READ_FAILED      = "Read operation on file '{}' failed.";
-   inline constexpr const char* FMT_ERROR_FILE_WRITE_FAILED     = "Write operation on file '{}' failed.";
    inline constexpr const char* FMT_ERROR_FILE_TOO_BIG          = "File '{}'s size of {} bytes exceeded the maximum allowable size of {}.";
-   inline constexpr const char* FMT_ERROR_HTTP_STATUS_CODE      = "The operation failed with HTTP status code {}";
    inline constexpr const char* FMT_ERORR_NO_CREDENTIAL         = "Credential '{}' was not found or could not be loaded.";
    inline constexpr const char* FMT_ERROR_NO_LABEL_CACHE_FOLDER = "The image cache folder [{}] does not exist and could not be created.";
-   inline constexpr const char* FMT_ERROR_NO_TABLES_FOLDER      = "The Tables folder [{}] does not exist and could not be created.";
    inline constexpr const char* FMT_ERROR_PATH_NOT_FOUND        = "Folder '{}' does not exist.";
-   inline constexpr const char* FMT_ERROR_PROP_NOT_FOUND        = "Property '{}' was not found.";
-   inline constexpr const char* FMT_ERROR_INVALID_FUTURE        = "Attempt to get value from invalid future.";
    inline constexpr const char* FMT_ERROR_EMPTY_DATASET         = "Couldn't create dataset for table '{}', data was empty or invalid.";
 
    inline constexpr const char* FMT_ERROR_HEADLESS_BROWSER_INVALID_STATUS = "Headless Browser cannot accept requests. Current status: {}";
@@ -223,6 +195,8 @@ namespace ctb::constants
    inline constexpr const char* STR_UNSPECIFIED = "Unspecified";
    inline constexpr const char* STR_YES         = "Yes";
    inline constexpr const char* STR_NO          = "No";
+
+   inline constexpr const char* STR_DATASET_COLLECTION_EXTENSION = ".ctbc";
 
 
    inline constexpr const char* LBL_SIZE_750ml  = "750ml";

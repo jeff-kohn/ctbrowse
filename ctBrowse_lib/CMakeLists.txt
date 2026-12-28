@@ -70,6 +70,7 @@ target_sources(${TARGET_NAME}
       "CtDatasetMgr.cpp"
       "CtDatasetOptions.cpp"
       "DatasetEventSource.cpp"
+      "ctb_export.cpp"
       "log.cpp"
       "ProReviewsCache.cpp"
       "ScopedHandle.h"
@@ -86,13 +87,17 @@ target_sources(${TARGET_NAME}
       "browser/webclient_schema.h"
 
       "async/AsioPipelineScheduler.h"
+      "async/asio_bridge.h"
+      "async/TaskScope.cpp"
+      "async/TaskScope.h"
       "async/DatasetMgrAsyncImpl.cpp"
       "async/DatasetMgrAsyncImpl.h"
       "async/HttpDownloader.cpp"
       "async/HttpDownloader.h"
       "async/IoManager.cpp"
       "async/IoManager.h"
-      "async/senders.h"
+      "async/pipeline_steps.h"
+      "async/stdexec_helpers.h"
 )
 
 target_include_directories(${TARGET_NAME}
@@ -118,6 +123,7 @@ target_link_libraries(${TARGET_NAME}
       glaze::glaze
       spdlog::spdlog
       STDEXEC::stdexec
+      STDEXEC::asioexec
       "$<$<PLATFORM_ID:Windows>:Credui>"
       "$<$<PLATFORM_ID:Windows>:shlwapi>"
       "$<$<PLATFORM_ID:Windows>:Shell32.lib>"

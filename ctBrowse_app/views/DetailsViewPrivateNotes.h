@@ -30,7 +30,7 @@ namespace ctb::app
       }
 
    protected:
-      DetailsViewPrivateNotes(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
+      explicit DetailsViewPrivateNotes(DatasetEventSourcePtr source) : DetailsViewBase{ std::move(source) }
       {}
 
       DECLARE_DATASET_WINDOW_FACTORY;

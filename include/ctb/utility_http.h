@@ -10,7 +10,6 @@
 #include "ctb/ctb.h"
 #include "ctb/utility.h"
 
-#include <external/HttpStatusCodes.h>
 #include <fmt/chrono.h>
 
 #include <expected>

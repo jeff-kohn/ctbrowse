@@ -13,14 +13,14 @@ namespace ctb::app
 
    ProReviewsCacheCtrl::ProReviewsCacheCtrl(const DatasetEventSourcePtr& source, CacheValueFn value_fn)
       : ElasticPropertyValueBase{ source },
-        m_value_fn{ std::move(value_fn) }
+        m_value_fn{ value_fn }
    {}
 
    auto ProReviewsCacheCtrl::getDisplayValue(const IDataset* ds) const -> std::string
    {
       std::string value{};
 
-      auto& cache   = wxGetApp().getDatasetManager().getProReviewsCache();
+      const auto& cache   = wxGetApp().getDatasetManager().getProReviewsCache();
       auto  wine_id = ds->getProperty(CtProp::iWineId).asUInt64().value_or(0);
       value         = (cache.*m_value_fn)(wine_id);
 

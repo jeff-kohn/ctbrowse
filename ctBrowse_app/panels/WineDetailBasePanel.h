@@ -33,7 +33,7 @@ namespace ctb::app
       /// @brief protected ctor
       /// @param source - event source that controls should be bound to
       /// @param title - The title to use for the panel heading. If blank no heading will be shown.
-      WineDetailBasePanel(const DatasetEventSourcePtr& source, std::string_view title = "") : Base{ source }, m_title{ wxFromSV(title) }
+      explicit WineDetailBasePanel(const DatasetEventSourcePtr& source, std::string_view title = "") : Base{ source }, m_title{ wxFromSV(title) }
       {}
 
       /// @brief virtual event handler function for derived classes to handle dataset events.

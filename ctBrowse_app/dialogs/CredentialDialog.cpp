@@ -1,6 +1,5 @@
 #include "CredentialDialog.h"
 
-#include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/secretstore.h>
 #include <wx/sizer.h>

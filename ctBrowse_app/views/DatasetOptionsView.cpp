@@ -11,22 +11,13 @@
 #include "controls/SpinDoubleFilterCtrl.h"
 #include "panels/SortOptionsPanel.h"
 #include "views/DatasetOptionsView.h"
-#include "wx_helpers.h"
 
 #include <ctb/model/ScopedDatasetFreeze.h>
-#include <ctb/utility_chrono.h>
 
-#include <wx/button.h>
-#include <wx/choice.h>
-#include <wx/dataview.h>
 #include <wx/gdicmn.h>
-#include <wx/panel.h>
-#include <wx/radiobut.h>
 #include <wx/sizer.h>
-#include <wx/slider.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
-#include <wx/valgen.h>
 
 #include <string>
 #include <string_view>
@@ -121,6 +112,7 @@ namespace ctb::app
 
       // event bindings.
       m_dataset_events.addHandler(DatasetEvent::Id::DatasetInitialize, [this](const DatasetEvent& event) { onDatasetInitialize(event);  });
+      m_dataset_events.addHandler(DatasetEvent::Id::DatasetRenamed,    [this](const DatasetEvent& event) { onDatasetRenamed(event);     });
    }
 
 
@@ -136,7 +128,7 @@ namespace ctb::app
          // ready-to-drink filter, matches if any formula  besides "fast" calculates RTD >= 0, only shows for RTD view
          auto props = {
             RtdQtyDefault,   RtdQtyLinear,       RtdQtyBellCurve,    RtdQtyEarlyCurve,
-            RtdQtyLateCurve, RtdQtyFastMaturing, RtdQtyEarlyAndLate, RtdQtyBottlesPerYear,
+            RtdQtyLateCurve, RtdQtyEarlyAndLate, RtdQtyBottlesPerYear,
          };
          CtPropertyFilter filter{ LBL_CHECK_READY_TO_DRINK, props, FILTER_AVAILABLE_MIN_QTY,
                                   CtPropFilterPredicate{ CtPredicateType::GreaterEqual } };
@@ -224,14 +216,21 @@ namespace ctb::app
    void DatasetOptionsView::onDatasetInitialize(const DatasetEvent& event)
    {
       assert(event.dataset);
-      m_dataset_title->SetLabelText(event.dataset->getCollectionName());
 
-      TransferDataToWindow();
-      forceLayoutUpdate(this);
+      onDatasetRenamed(event);
 
       // We don't do this from the event handler, let all subscribers handle event
       // first, also we need a non-const dataset* anyways
       CallAfter(&DatasetOptionsView::checkFilters);
+   }
+
+   void DatasetOptionsView::onDatasetRenamed(const DatasetEvent& event)
+   {
+      assert(event.dataset);
+      m_dataset_title->SetLabelText(event.dataset->getCollectionName());
+
+      TransferDataToWindow();
+      forceLayoutUpdate(this);
    }
 
 

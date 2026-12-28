@@ -8,17 +8,18 @@
 
 #include "App.h"
 #include "MainFrame.h"
+#include "table_sync_helpers.h"
 
 #include <ctb/model/CtDatasetMgr.h>
 
-#include <wx/fileconf.h>
+#include <wx/image.h>
 #include <wx/msgdlg.h>
+#include <wx/notifmsg.h>
 #include <wx/stdpaths.h>
-#include <wx/xrc/xmlres.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
-#include <future>
 
 namespace ctb::app
 {
@@ -40,29 +41,19 @@ namespace ctb::app
          auto& std_paths = wxStandardPaths::Get();
          std_paths.SetFileLayout(wxStandardPaths::FileLayout::FileLayout_XDG);
 
-         // wxFileConfig doesn't actually create the folder for the config file on Windows,
-         // so create it first in case it doesn't exist.
-         m_user_data_folder = fs::path{ std_paths.GetUserDataDir().wx_str() };
-         fs::create_directories(m_user_data_folder);
-
-         // Set up config object to use file even on windows (registry is yuck)
-         auto cfg = std::make_unique<wxFileConfig>(constants::APP_NAME_LONG,
-                                                   wxEmptyString,
-                                                   wxEmptyString,
-                                                   wxEmptyString,
-                                                   wxCONFIG_USE_LOCAL_FILE | wxCONFIG_USE_SUBDIR);
+         m_settings = std::make_unique<AppSettings>(
+            std_paths.GetUserDataDir().utf8_string(),
+            ctb::format("{}/{}", std_paths.GetUserDir(wxStandardPaths::Dir::Dir_Cache).wx_str(), constants::APP_NAME_LONG));
 
          using namespace log;
-         auto log_folder = fs::path{ std_paths.GetUserDir(wxStandardPaths::Dir::Dir_Cache).wx_str() } / constants::APP_NAME_LONG;
-
 #if defined(NDEBUG)
-         setupDefaultLogger({ { makeFileSink(log_folder, constants::APP_NAME_SHORT) } });
+         setupDefaultLogger({ { makeFileSink(settings().getDataFolder(AppFolder::Logs), constants::APP_NAME_SHORT) } });
 #else
-         setupDefaultLogger({ { makeFileSink(log_folder, constants::APP_NAME_SHORT) }, { makeDebuggerSink() } });
+         setupDefaultLogger(
+            { { makeFileSink(settings().getDataFolder(AppFolder::Logs), constants::APP_NAME_SHORT) }, { makeDebuggerSink() } });
 #endif
 
          log::info("App startup.");
-         wxConfigBase::Set(cfg.release());
 
          configureDatasetMgr();
       }
@@ -79,6 +70,8 @@ namespace ctb::app
       {
          if (!wxApp::OnInit()) return false;
 
+         wxNotificationMessage::MSWUseToasts(constants::APP_NAME_SHORT, "jsk.ctBrowse");
+
          m_main_frame = MainFrame::create();
          m_main_frame->Show();
          SetTopWindow(m_main_frame);
@@ -86,8 +79,17 @@ namespace ctb::app
          CallAfter(
             [this]
             {
-               wxPostEvent(m_main_frame, wxMenuEvent{ wxEVT_MENU, CmdId::CMD_COLLECTION_MY_CELLAR });
+               wxPostEvent(m_main_frame, wxMenuEvent{ wxEVT_MENU, settings().getStartupCollectionCmd() });
             });
+
+         if (settings().isStartupSyncEnabled() and !settings().getDefaultSyncTables().empty())
+         {
+            auto cred = settings().getCtCredential(false);
+            if (cred)
+            {
+               getDatasetManager().asyncDownloadTables(settings().getDefaultSyncTables(), *cred, &multiTableDownloadCallback);
+            }
+         }
          return true;
       }
       catch (...)
@@ -101,8 +103,42 @@ namespace ctb::app
    int App::OnExit()
    {
       log::warn("App shutting down.");
+
+      // Background threads log, so drain all async work before shutting down logging. Never let this throw out of OnExit.
+      bool clean_shutdown = false;
+      try
+      {
+         clean_shutdown = m_dataset_mgr->waitForShutdown();
+      }
+      catch (...)
+      {
+         log::exception(packageError());
+      }
+
+      if (!clean_shutdown)
+      {
+         log::error("Background operations didn't finish in time (e.g. a stalled network request); exiting immediately.");
+      }
+
       log::flush();
       log::shutdown();
+
+      // spdlog::shutdown() leaves a null default logger, and any later log call (e.g. from a destructor or a late websocket
+      // callback) would dereference it. Install a synchronous logger with no sinks so those calls do nothing instead.
+      log::set_default_logger(std::make_shared<log::logger>("null"));
+
+      if (!clean_shutdown)
+      {
+         // Abandoned async operations still reference objects that normal teardown would destroy (and would complete into
+         // them later), so skip destructors entirely. Save settings first, since the global wxConfig is normally only
+         // flushed when wx deletes it during cleanup. The OS reclaims everything else, and closing our job object handle
+         // terminates the headless browser.
+         if (auto* config = wxConfigBase::Get(false))
+         {
+            config->Flush();
+         }
+         std::quick_exit(EXIT_FAILURE);
+      }
 
 #ifdef _DEBUG
       // to prevent the tzdb allocations from being reported as memory leaks
@@ -110,46 +146,6 @@ namespace ctb::app
 #endif
 
       return wxApp::OnExit();
-   }
-
-
-   auto App::getDataFolder(AppFolder folder) const noexcept -> fs::path
-   {
-      if (folder == AppFolder::Root) return m_user_data_folder;
-
-      std::string path{};
-      try
-      {
-         // construct default path...
-         auto folder_name = enum_to_string(folder);
-         path             = ctb::format("{}/{}", m_user_data_folder.generic_string(), folder_name);
-
-         // but check to make sure user hasn't overridden it.
-         auto cfg = getConfig(constants::CONFIG_PATH_DATA_FOLDERS);
-         path     = cfg->Read(wxFromSV(folder_name), path).ToStdString();
-         tryExpandEnvironmentVars(path);
-
-         fs::create_directories(path);
-         return fs::path{ path };
-      }
-      catch (...)
-      {
-         displayFormattedMessage("Data folder '{}' does not exist and could not be created.", path);
-         assert(false);
-         return {};
-      }
-   }
-
-
-   ScopedConfigPath App::getConfig(std::string_view initial_path) const noexcept(false)
-   {
-      auto* config = wxConfigBase::Get(false);
-      if (nullptr == config)
-      {
-         throw Error{ constants::ERROR_STR_NO_CONFIG_STORE };
-      }
-      config->SetPath(wxFromSV(initial_path));
-      return ScopedConfigPath(*config);
    }
 
 
@@ -174,10 +170,20 @@ namespace ctb::app
       wxMessageBox(msg, title, wxICON_INFORMATION | wxOK, m_main_frame);
    }
 
+
+   void App::createNotification(std::string_view title, std::string_view message, int flags) const
+   {
+      wxNotificationMessage notification{ wxFromSV(title), wxFromSV(message), getMainWindow(), flags };
+      notification.Show(wxNotificationMessage::Timeout_Auto);
+   }
+
+
    void App::fireShutdown()
    {
+      m_main_frame = nullptr;   // prevent anyone from getting a dangling ptr by calling getMainWindow()
       m_dataset_mgr->requestShutdown();
    }
+
 
    void App::configureDatasetMgr()
    {
@@ -185,42 +191,42 @@ namespace ctb::app
       {
          // currently we have a default-constructed DatasetManager without the browser running. Check if we should
          // run the browser, also set the table/image folders.
-         DatasetMgrOptions opts{};
+         DatasetMgrOptions opts{ .label_folder = settings().getDataFolder(AppFolder::Labels),
+                                 .table_folder = settings().getDataFolder(AppFolder::Tables) };
 
-         auto config = getConfig(constants::CONFIG_PATH_PREFERENCES);
-         if (!config->ReadBool(constants::CONFIG_VAL_USE_HEADLESS_BROWSER, true))
+         if (settings().isLabelDownloadEnabled())
+         {
+            opts.browser_data_dir = settings().getWebDataFolder();
+            opts.browser_path     = settings().getWebClientPath();
+         }
+         else
          {
             opts.browser_path.clear();   // this will keep browser from being loaded.
-
-            // todo: in future use preferences to store custom paths for browser and its data dir, port as well.
-            // for now the defaults are fine, will be easy to update later.
          }
          m_dataset_mgr->init(opts);
-         m_dataset_mgr->setTableFolder(getDataFolder(AppFolder::Tables));
-         m_dataset_mgr->setLabelImageFolder(getDataFolder(AppFolder::Labels));
 
          // initiate login verification if we have a credential.
-         CtCredentialPersist cred_store{};
-         if (auto cred = cred_store.loadCredential(constants::CELLARTRACKER_DOT_COM))
+         if (auto cred = settings().getCtCredential(false))
          {
             std::jthread{
                [this, cred = std::move(cred)] mutable -> void
                {
+                  // NOLINTNEXTLINE [cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers]
                   std::this_thread::sleep_for(1000ms);
-                  m_dataset_mgr->checkBrowserLoginAsync(std::move(*cred),
-                                                       [](LoginResult result)
-                                                       {
-                                                          if (result && result->first)
-                                                          {
-                                                             log::info("Headless Browser CT session verified for user {}", result->second);
-                                                          }
-                                                          else
-                                                          {
-                                                             std::string msg = result ? "Page loaded but couldn't log in"
-                                                                                      : result.error().formattedMessage();
-                                                             log::warn("Headless Browser not logged in. {}", msg);
-                                                          }
-                                                       });
+                  m_dataset_mgr->asyncCheckBrowserLogin(std::move(*cred),
+                                                        [](LoginResult result)
+                                                        {
+                                                           if (result && result->first)
+                                                           {
+                                                              log::info("Headless Browser CT session verified for user {}", result->second);
+                                                           }
+                                                           else
+                                                           {
+                                                              std::string msg = result ? "Page loaded but couldn't log in"
+                                                                                       : result.error().formattedMessage();
+                                                              log::warn("Headless Browser not logged in. {}", msg);
+                                                           }
+                                                        });
                }
             }.detach();
          }

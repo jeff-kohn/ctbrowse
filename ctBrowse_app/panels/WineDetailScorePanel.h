@@ -20,7 +20,7 @@ namespace ctb::app
    private:
       DECLARE_DATASET_WINDOW_FACTORY;
 
-      WineDetailScorePanel(const DatasetEventSourcePtr& source) : WineDetailBasePanel{ source, constants::LBL_SCORES }
+      explicit WineDetailScorePanel(const DatasetEventSourcePtr& source) : WineDetailBasePanel{ source, constants::LBL_SCORES }
       {}
 
       // base class overrides

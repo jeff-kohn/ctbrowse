@@ -57,6 +57,13 @@ namespace ctb::app
    }
 
 
+   auto CtCredentialPersist::deleteCredential(std::string_view cred_name) -> bool
+   {
+      auto secret_store = wxSecretStore::GetDefault();
+      return secret_store.IsOk() and secret_store.Delete(buildCredServiceName(cred_name));
+   }
+
+
    auto CtCredentialPromptFunc::operator()(const std::string& cred_name, std::string_view prompt_message, bool allow_save) -> CredentialResult
    {
       try 

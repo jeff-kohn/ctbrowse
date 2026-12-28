@@ -7,18 +7,19 @@
  *********************************************************************/
 #include "MainFrame.h"
 #include "App.h"
-#include "CtCredentialManager.h"
+#include "table_sync_helpers.h"
 
+#include "dialogs/ExportDatasetDialog.h"
+#include "dialogs/PreferencesDialog.h"
 #include "dialogs/TableSyncDialog.h"
 #include "model/DatasetDefaultOptions.h"
 #include "views/DatasetMultiView.h"
 
-#include <ctb/model/DatasetEventSource.h>
+#include <ctb/ctb_export.h>
 #include <ctb/model/CtDatasetMgr.h>
+#include <ctb/model/DatasetEventSource.h>
 #include <ctb/utility_chrono.h>
 #include <ctb/utility_http.h>
-
-#include "wx_helpers.h"
 
 #include <wx/artprov.h>
 #include <wx/bitmap.h>
@@ -26,11 +27,8 @@
 #include <wx/frame.h>
 #include <wx/gdicmn.h>
 #include <wx/icon.h>
-#include <wx/image.h>
 #include <wx/menu.h>
-#include <wx/notifmsg.h>
 #include <wx/persist/toplevel.h>
-#include <wx/sizer.h>
 #include <wx/srchctrl.h>
 #include <wx/statusbr.h>
 #include <wx/stockitem.h>
@@ -58,7 +56,7 @@ namespace ctb::app
             case CMD_COLLECTION_PURCHASED_WINE  : return TableId::Purchase;
             case CMD_COLLECTION_TAGGED_WINES    : return TableId::Tag;
             case CMD_COLLECTION_TASTING_NOTES   : return TableId::Notes;
-            default                             : throw Error(Error::Category::ArgumentError, "Table corresponding to ID {} not found.", event_id);
+            default: throw Error(Error::Category::ArgumentError, "Table corresponding to ID {} not found.", event_id);
          }
       }
 
@@ -106,13 +104,6 @@ namespace ctb::app
    }
 
 
-   void MainFrame::notifySuccess(std::string_view title, std::string_view message)
-   {
-      wxNotificationMessage notification{ wxFromSV(title), wxFromSV(message), this, wxICON_INFORMATION };
-      notification.Show(wxNotificationMessage::Timeout_Auto);
-   }
-
-
    auto MainFrame::getWinePopupMenu() const -> wxMenuPtr
    {
       if (!m_event_source->hasDataset()) return {};
@@ -132,7 +123,7 @@ namespace ctb::app
 
       popup_menu->AppendSeparator();
       popup_menu->Append(new wxMenuItem{ popup_menu.get(), CmdId::CMD_ONLINE_ADD_TASTING_NOTE, constants::CMD_ONLINE_ADD_TASTING_NOTE_LBL,
-                                         constants::CMD_ONLINE_ADD_TASTING_NOTE_LBL, wxITEM_NORMAL });
+                                         constants::CMD_ONLINE_ADD_TASTING_NOTE_TIP, wxITEM_NORMAL });
 
       auto dataset = m_event_source->getDataset();
       if (dataset->getTableId() != TableId::Pending)   // could be confusing whether accepting pending or adding new order
@@ -146,7 +137,7 @@ namespace ctb::app
       {
          popup_menu->AppendSeparator();
          popup_menu->Append(new wxMenuItem{ popup_menu.get(), CmdId::CMD_ONLINE_DRINK_REMOVE, constants::CMD_ONLINE_DRINK_REMOVE_LBL,
-                                            constants::CMD_ONLINE_DRINK_REMOVE_LBL, wxITEM_NORMAL });
+                                            constants::CMD_ONLINE_DRINK_REMOVE_TIP, wxITEM_NORMAL });
       }
 
       // only show these in Pending view for now, might want to reconsider for other views that have pending qtry
@@ -156,10 +147,19 @@ namespace ctb::app
          popup_menu->Append(new wxMenuItem{ popup_menu.get(), CmdId::CMD_ONLINE_ACCEPT_PENDING, constants::CMD_ONLINE_ACCEPT_PENDING_LBL,
                                             constants::CMD_ONLINE_ACCEPT_PENDING_TIP, wxITEM_NORMAL });
          popup_menu->Append(new wxMenuItem{ popup_menu.get(), CmdId::CMD_ONLINE_EDIT_ORDER, constants::CMD_ONLINE_EDIT_ORDER_LBL,
-                                            constants::CMD_ONLINE_EDIT_ORDER_LBL, wxITEM_NORMAL });
+                                            constants::CMD_ONLINE_EDIT_ORDER_TIP, wxITEM_NORMAL });
       }
 
       return popup_menu;
+   }
+
+   auto MainFrame::currentCollection() const -> std::optional<TableId>
+   {
+      auto ds = getDataset(false);
+
+      if (ds) return ds->getTableId();
+
+      return {};
    }
 
 
@@ -175,7 +175,7 @@ namespace ctb::app
       // We don't actually create the child view until a dataset is opened.
       createMenuBar();
       createToolBar();
-      m_status_bar = CreateStatusBar();
+      m_status_bar = CreateStatusBar(2);
 
       // Dataset event
       m_dataset_events.setDefaultHandler(
@@ -185,7 +185,7 @@ namespace ctb::app
          });
 
       // File menu handlers
-      //Bind(wxEVT_MENU, &MainFrame::onMenuFilePreferences, this, CmdId::CMD_FILE_SETTINGS);
+      Bind(wxEVT_MENU, &MainFrame::onMenuFilePreferences, this, CmdId::CMD_FILE_PREFERENCES);
       Bind(wxEVT_MENU, &MainFrame::onMenuFileOpen, this, CmdId::CMD_FILE_OPEN);
       Bind(wxEVT_MENU, &MainFrame::onMenuFileSave, this, CmdId::CMD_FILE_SAVE);
       Bind(wxEVT_MENU, &MainFrame::onMenuFileSyncData, this, CmdId::CMD_FILE_DOWNLOAD_DATA);
@@ -198,6 +198,8 @@ namespace ctb::app
       Bind(wxEVT_UPDATE_UI, &MainFrame::onMenuEditRefreshUpdateUI, this, CMD_EDIT_REFRESH_DATA);
       Bind(wxEVT_MENU, &MainFrame::onMenuEditClearFilters, this, CMD_EDIT_CLEAR_FILTERS);
       Bind(wxEVT_UPDATE_UI, &MainFrame::onMenuEditClearFiltersUpdateUI, this, CMD_EDIT_CLEAR_FILTERS);
+      Bind(wxEVT_MENU, &MainFrame::onMenuEditExportData, this, CMD_EDIT_EXPORT_CELLAR);
+      Bind(wxEVT_UPDATE_UI, &MainFrame::onMenuEditExportDataUpdateUI, this, CMD_EDIT_EXPORT_CELLAR);
 
       // Collection menu handlers
       Bind(wxEVT_MENU, &MainFrame::onMenuCollection, this, CmdId::CMD_COLLECTION_MY_CELLAR);
@@ -268,15 +270,10 @@ namespace ctb::app
       menu_file->Append(menu_sync_data);
       menu_file->AppendSeparator();
 
-      //auto* menu_file_preferences = new wxMenuItem{
-      //   menu_file,
-      //   CmdId::CMD_FILE_SETTINGS,
-      //   constants::CMD_FILE_SETTINGS_LBL,
-      //   constants::CMD_FILE_SETTINGS_TIP,
-      //   wxITEM_NORMAL
-      //};
-      //menu_file->Append(menu_file_preferences);
-      //menu_file->AppendSeparator();
+      auto* menu_file_preferences = new wxMenuItem{ menu_file, CmdId::CMD_FILE_PREFERENCES, constants::CMD_FILE_PREFERENCES_LBL,
+                                                    constants::CMD_FILE_PREFERENCES_TIP, wxITEM_NORMAL };
+      menu_file->Append(menu_file_preferences);
+      menu_file->AppendSeparator();
 
       auto* menu_file_quit = new wxMenuItem(menu_file, wxID_EXIT);
       menu_file->Append(menu_file_quit);
@@ -298,6 +295,9 @@ namespace ctb::app
       menu_edit->Append(menu_edit_clear);
       m_menu_bar->Append(menu_edit, wxGetStockLabel(wxID_EDIT));
 
+      // Edit|Export submenu
+      menu_edit->AppendSeparator();
+      menu_edit->Append(CMD_EDIT_EXPORT_CELLAR, constants::CMD_EDIT_EXPORT_DATA);
 
       // Collection Menu
       auto* menu_data = new wxMenu();
@@ -336,16 +336,16 @@ namespace ctb::app
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_ADD_TO_CELLAR, constants::CMD_ONLINE_ADD_TO_CELLAR_LBL,
                                         constants::CMD_ONLINE_ADD_TO_CELLAR_TIP, wxITEM_NORMAL });
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_ADD_TASTING_NOTE, constants::CMD_ONLINE_ADD_TASTING_NOTE_LBL,
-                                        constants::CMD_ONLINE_ADD_TASTING_NOTE_LBL, wxITEM_NORMAL });
+                                        constants::CMD_ONLINE_ADD_TASTING_NOTE_TIP, wxITEM_NORMAL });
 
       menu_wine->AppendSeparator();
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_ACCEPT_PENDING, constants::CMD_ONLINE_ACCEPT_PENDING_LBL,
                                         constants::CMD_ONLINE_ACCEPT_PENDING_TIP, wxITEM_NORMAL });
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_EDIT_ORDER, constants::CMD_ONLINE_EDIT_ORDER_LBL,
-                                        constants::CMD_ONLINE_EDIT_ORDER_LBL, wxITEM_NORMAL });
+                                        constants::CMD_ONLINE_EDIT_ORDER_TIP, wxITEM_NORMAL });
       menu_wine->AppendSeparator();
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_DRINK_REMOVE, constants::CMD_ONLINE_DRINK_REMOVE_LBL,
-                                        constants::CMD_ONLINE_DRINK_REMOVE_LBL, wxITEM_NORMAL });
+                                        constants::CMD_ONLINE_DRINK_REMOVE_TIP, wxITEM_NORMAL });
 
       m_menu_bar->Append(menu_wine, constants::LBL_MENU_WINE);
       SetMenuBar(m_menu_bar);
@@ -390,7 +390,17 @@ namespace ctb::app
 
 
    void MainFrame::onMenuFilePreferences([[maybe_unused]] wxCommandEvent& event)
-   {}
+   {
+      try
+      {
+         PreferencesDialog dlg{ this };
+         dlg.ShowModal();
+      }
+      catch (...)
+      {
+         wxGetApp().displayErrorMessage(packageError(), true);
+      }
+   }
 
 
    void MainFrame::onMenuFileSave(wxCommandEvent&)
@@ -401,7 +411,7 @@ namespace ctb::app
 
          wxFileDialog save_dialog{ this,
                                    constants::FILE_OPEN_COLLECTION_FILTER,
-                                   wxGetApp().getDataFolder(AppFolder::Favorites).generic_string(),
+                                   wxGetApp().settings().getDataFolder(AppFolder::Favorites),
                                    dataset->getCollectionName(),
                                    constants::FILE_COLLECTION_CTBC_FILTER,
                                    wxFD_SAVE | wxFD_OVERWRITE_PROMPT };
@@ -415,6 +425,7 @@ namespace ctb::app
             auto options = CtDatasetOptions::retrieveOptions(dataset);
             CtDatasetOptions::saveOptions(options, file_path, true);
             SetTitle(ctb::format("{} - {}", dataset->getCollectionName(), constants::APP_NAME_LONG));
+            m_event_source->signal(DatasetEvent::Id::DatasetRenamed);
          }
       }
       catch (...)
@@ -429,7 +440,7 @@ namespace ctb::app
       try
       {
          wxFileDialog open_dialog{
-            this,          constants::FILE_OPEN_COLLECTION_FILTER, wxGetApp().getDataFolder(AppFolder::Favorites).generic_string(),
+            this,          constants::FILE_OPEN_COLLECTION_FILTER, wxGetApp().settings().getDataFolder(AppFolder::Favorites),
             wxEmptyString, constants::FILE_COLLECTION_CTBC_FILTER, wxFD_OPEN | wxFD_FILE_MUST_EXIST
          };
 
@@ -437,7 +448,7 @@ namespace ctb::app
 
          wxBusyCursor busy{};
          auto         path    = open_dialog.GetPath().utf8_string();
-         auto         options = CtDatasetOptions::retrieveOptions(path);
+         auto         options = CtDatasetOptions::loadOptionsFile(path);
          auto         dataset = loadDataset(options);
          setDataset(dataset);
       }
@@ -455,10 +466,7 @@ namespace ctb::app
          TableSyncDialog dlg(this);
          if (dlg.ShowModal() != wxID_OK) return;
 
-         CtCredentialManager cred_mgr{};
-         const auto*         cred_name   = constants::CELLARTRACKER_DOT_COM;
-         auto                prompt_msg  = ctb::format(constants::FMT_CREDENTIALDLG_PROMPT_MSG, cred_name);
-         auto                cred_result = cred_mgr.loadCredential(cred_name, prompt_msg, true);
+         auto cred_result = wxGetApp().settings().getCtCredential(true);
 
          if (!cred_result)
          {
@@ -467,35 +475,8 @@ namespace ctb::app
          }
 
          auto tables = dlg.selectedTables();
-         rng::for_each(tables,
-                       [this](auto table_id)
-                       {
-                          setStatusText(constants::FMT_STATUS_TABLE_DOWNLOADING, getTableDescription(table_id));
-                       });
-
-         wxGetApp().getDatasetManager().downloadTablesAsync(
-            tables,
-            *cred_result,
-            [this](TableResult result)
-            {
-               CallAfter(
-                  [this, result = std::move(result)]
-                  {
-                     if (result)
-                     {
-                        auto ds = getDataset(false);
-                        if (ds and ds->getTableId() == result->table_id)
-                        {
-                           wxPostEvent(this, wxCommandEvent{ wxEVT_MENU, CMD_EDIT_REFRESH_DATA });
-                        }
-                        setStatusText(constants::FMT_STATUS_TABLE_DOWNLOADED, getTableDescription(result->table_id));
-                     }
-                     else
-                     {
-                        SetStatusText(result.error().formattedMessage());
-                     }
-                  });
-            });
+         wxGetApp().getDatasetManager().asyncDownloadTables(tables, *cred_result, &multiTableDownloadCallback);
+         setStatusText(constants::FMT_DATA_SYNC_STARTING, tables.size());
       }
       catch (...)
       {
@@ -540,15 +521,57 @@ namespace ctb::app
    }
 
 
-   void MainFrame::onMenuEditClearFiltersUpdateUI(wxUpdateUIEvent& event)
+   void MainFrame::onMenuEditClearFiltersUpdateUI([[maybe_unused]] wxUpdateUIEvent& event)
    {
       bool enable = false;
-      if (auto dataset = getDataset(false); dataset != nullptr)
+      if (auto dataset = getDataset(false);
+          (dataset != nullptr) && (!dataset->multivalFilters().empty() or !dataset->propFilters().empty()))
+
       {
-         if (!dataset->multivalFilters().empty() or !dataset->propFilters().empty())
+         enable = true;
+      }
+
+      event.Enable(enable);
+   }
+
+   void MainFrame::onMenuEditExportData([[maybe_unused]] wxCommandEvent& event)
+   {
+      using enum CtProp;
+      try
+      {
+         auto                ds = getDataset(true);
+         ExportDatasetDialog dlg(this, getDataset(true));
+
+         if (dlg.ShowModal() == wxID_CANCEL) return;
+
+         auto& options     = dlg.exportOptions();
+         auto  target_path = options.target_path;
+         auto  props       = options.props_to_export | rng::to<std::vector>();
+         exportDatasetToFile(target_path, getDataset(), props);
+      }
+      catch (...)
+      {
+         wxGetApp().displayErrorMessage(packageError(), true);
+      }
+   }
+
+   void MainFrame::onMenuEditExportDataUpdateUI([[maybe_unused]] wxUpdateUIEvent& event)
+   {
+      bool enable = false;
+      auto ds     = getDataset(false);
+
+      if (ds)
+      {
+         switch (ds->getTableId())
          {
-            enable = true;
-         }
+            case TableId::Availability: [[fallthrough]];
+            case TableId::Consumed    : [[fallthrough]];
+            case TableId::Inventory   : [[fallthrough]];
+            case TableId::List        : [[fallthrough]];
+            case TableId::Pending     : [[fallthrough]];
+            case TableId::Notes       : enable = true; break;
+            default                   : break;
+         };
       }
       event.Enable(enable);
    }
@@ -878,7 +901,7 @@ namespace ctb::app
    }
 
 
-   auto MainFrame::getDataset(bool throw_on_null) -> DatasetPtr
+   auto MainFrame::getDataset(bool throw_on_null) const -> DatasetPtr
    {
       auto dataset = m_event_source->getDataset();
       if (nullptr == dataset.get() and throw_on_null) throw Error{ Error::Category::ArgumentError, constants::ERROR_STR_NULLPTR_ARG };
@@ -888,6 +911,8 @@ namespace ctb::app
 
    void MainFrame::setDataset(const DatasetPtr& dataset)
    {
+      wxWindowUpdateLocker lock{ this };
+
       // clean up existing view and dataset. setting dataset to nullptr will fire the DatasetRemoved event so UI elements can
       // perform cleanup if necessary.
       m_event_source->setDataset(nullptr);
@@ -907,7 +932,16 @@ namespace ctb::app
          m_event_source->signal(DatasetEvent::Id::DatasetInitialize);
 
          // Force a complete redraw of everything
-         SetTitle(ctb::format("{} - {}", dataset->getCollectionName(), constants::APP_NAME_LONG));
+         auto collection_name = dataset->getCollectionName();
+         auto dataset_name    = getTableDescription(dataset->getTableId());
+         if (collection_name != dataset_name)
+         {
+            SetTitle(ctb::format("{} ({}) - {}", dataset->getCollectionName(), dataset_name, constants::APP_NAME_LONG));
+         }
+         else
+         {
+            SetTitle(ctb::format("{} - {}", dataset->getCollectionName(), constants::APP_NAME_LONG));
+         }
          Layout();
          SendSizeEvent();
          Update();
@@ -918,11 +952,15 @@ namespace ctb::app
    void MainFrame::updateStatusBarCounts()
    {
       std::string summary{};
+      std::string row_pos{};
       if (m_event_source->hasDataset())
       {
-         summary = m_event_source->getDataset()->getDataSummary();
+         auto ds = m_event_source->getDataset();
+         summary = ds->getDataSummary();
+         row_pos = format("Current Row : {}/{}", ds->rowPosition() + 1, ds->rowCount());
       }
-      SetStatusText(summary);
+      SetStatusText(summary, 0);
+      SetStatusText(row_pos, 1);
    }
 
 

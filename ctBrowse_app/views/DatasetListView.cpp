@@ -10,8 +10,6 @@
 #include "MainFrame.h"
 #include "wx_helpers.h"
 
-#include <ctb/model/CtDataset.h>
-
 #include <wx/menu.h>
 #include <wx/persist/dataview.h>
 #include <wx/wupdlock.h>
@@ -142,7 +140,8 @@ namespace ctb::app
             selectFirstRow();
             break;
 
-         case DatasetEvent::Id::RowSelected: break;
+         case DatasetEvent::Id::DatasetRenamed: [[fallthrough]];
+         case DatasetEvent::Id::RowSelected:    break;
 
          default: assert("Unexpected event type" and false);
       }

@@ -8,19 +8,15 @@
 #pragma once
 
 #include "app_constants.h"
+#include "AppSettings.h"
 #include "wx_helpers.h"
-#include "CtCredentialManager.h"
 
+#include <ctb/model/CtDatasetMgr.h>
 #include <ctb/log.h>
+#include <external/indirect.h>
 #include <wx/app.h>
 #include <wx/windowptr.h>
-#include <external/indirect.h>
 
-
-namespace ctb
-{
-   class CtDatasetMgr;
-}
 
 namespace ctb::app
 {
@@ -28,60 +24,19 @@ namespace ctb::app
    ///
    class MainFrame;
 
-   // we don't use enum class because then every time we need to pass an ID to wxObject,
-   // we'd have to cast or use std::to_underlying and that's just an ugly waste of time
-   // with no benefit for this use-case.
-   enum CmdId : uint16_t   // NOLINT cppcoreguidelines-use-enum-class
-   {
-      CMD_FILE_OPEN = wxID_HIGHEST,
-      CMD_FILE_SAVE,
-      CMD_FILE_DOWNLOAD_DATA,
-      CMD_FILE_SETTINGS,
-      CMD_EDIT_REFRESH_DATA,
-      CMD_EDIT_CLEAR_FILTERS,
-      CMD_FILTER_TREE_COLLAPSE_EXPAND,
-      CMD_FILTER_TREE_DESELECT_ALL,
-      CMD_FILTER_TREE_TOGGLE_CHECKED,
-      CMD_FILTER_TREE_CLEAR_ALL,
-      CMD_FILTER_TREE_COLLAPSE_ALL,
-      CND_FILTER_TREE_INVERT_SELECTION,
-      CMD_COLLECTION_MY_CELLAR,
-      CMD_COLLECTION_PENDING_WINE,
-      CMD_COLLECTION_BOTTLE_INVENTORY,
-      CMD_COLLECTION_CONSUMED,
-      CMD_COLLECTION_PRIVATE_NOTES,
-      CMD_COLLECTION_PURCHASED_WINE,
-      CMD_COLLECTION_READY_TO_DRINK,
-      CMD_COLLECTION_TAGGED_WINES,
-      CMD_COLLECTION_TASTING_NOTES,
-      CMD_ONLINE_WINE_DETAILS,
-      CMD_ONLINE_SEARCH_VINTAGES,
-      CMD_ONLINE_ACCEPT_PENDING,
-      CMD_ONLINE_ADD_TASTING_NOTE,
-      CMD_ONLINE_ADD_TO_CELLAR,
-      CMD_ONLINE_DRINK_WINDOW,
-      CMD_ONLINE_EDIT_ORDER,
-      CMD_ONLINE_DRINK_REMOVE,
-   };
-
-
-   enum class AppFolder
-   {
-      Root,
-      Defaults,
-      Favorites,
-      Labels,
-      Tables,
-   };
-
 
    /// @brief app object for the application.
    ///
-   class App : public wxApp
+   class App final : public wxApp
    {
    public:
       App();
-      ~App();
+      ~App() final;
+
+      App(const App&)            = delete;
+      App(App&&)                 = delete;
+      App& operator=(const App&) = delete;
+      App& operator=(App&&)      = delete;
 
       /// @brief called by the framework on app startup, this is the place for program initialization
       ///
@@ -91,9 +46,7 @@ namespace ctb::app
       ///
       auto OnExit() -> int override;
 
-      /// @brief  returns the path where the application stores data files.
-      auto getDataFolder(AppFolder folder) const noexcept -> fs::path;
-
+      /// @brief provides access to the dataset manager object
       auto getDatasetManager() noexcept -> CtDatasetMgr&
       {
          return *m_dataset_mgr;
@@ -105,13 +58,6 @@ namespace ctb::app
       {
          return m_main_frame;
       }
-
-
-      /// @brief Get the current config object.
-      ///
-      /// Calling this will throw an exception if there's no default config. AFAIK the wxWidgets config store is
-      /// not thread-safe since multiple calls to SetPath() would be problematic. This should only be used from UI thread.
-      auto getConfig(std::string_view initial_path = ScopedConfigPath::CONFIG_ROOT) const noexcept(false) -> ScopedConfigPath;
 
       /// @brief Display a message box with an error description.
       ///
@@ -134,21 +80,30 @@ namespace ctb::app
                                    Args&&... args) const   // NOLINT [cppcoreguidelines-missing-std-forward]
       {
          displayInfoMessage(ctb::format(fmt_str, std::forward<Args>(args)...));
-       //  displayInfoMessage(ctb::vformat(fmt_str, ctb::make_format_args(args...)));
       }
 
+      template<typename Self>
+      auto&& settings(this Self&& self)
+      {
+         return *(std::forward<Self>(self).m_settings);
+      }
+
+      /// @brief Creates a toast notification with the specified message.
+      void createNotification(std::string_view title, std::string_view message, int flags = wxICON_INFORMATION) const;
+
+      /// @brief Called to signal that main window is close and the app needs to start shutdown/cleanup of background processes.
       void fireShutdown();
 
    private:
-      MainFrame*                     m_main_frame{};
-      fs::path                       m_user_data_folder{};
-      indirect<CtDatasetMgr>         m_dataset_mgr;
-      void                           onMainFrameClosed(wxCloseEvent&);
+      using AppSettingsPtr = std::unique_ptr<AppSettings>;
+
+      AppSettingsPtr         m_settings{};
+      MainFrame*             m_main_frame{};
+      indirect<CtDatasetMgr> m_dataset_mgr;
 
       /// @brief this gets called after logging, config store, secret store, etc have been set up and will
       ///        configure the dataset manager service including async background service for downloads.
       void configureDatasetMgr();
-         
    };
 
 }   // namespace ctb::app

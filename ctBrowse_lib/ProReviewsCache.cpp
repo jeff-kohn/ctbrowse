@@ -68,20 +68,6 @@ namespace ctb
       return result;
    }
 
-#pragma warning(push)
-#pragma warning(disable : 4702)   // stupid MSVC
-
-   auto ProReviewsCache::getCtDrinkWindow(uint64_t wine_id) const -> std::string
-   {
-      for (auto window : getDrinkWindows(wine_id))
-      {
-         return detail::getDrinkWindow(window.ct_drink_begin, window.ct_drink_end);
-      }
-      return {};
-   }
-
-#pragma warning(pop)
-
    void ProReviewsCache::loadCache(const ProReviewsCacheTable& tbl)
    {
       for (auto&& rec : tbl)
@@ -100,7 +86,7 @@ namespace ctb
                      .pro_drink_begin = beg, 
                      .pro_drink_end = end, 
                      .ct_drink_begin = rec[CtProp::CtBeginConsume], 
-                     .ct_drink_end = rec[CtProp::CtEndConsume]
+                     .ct_drink_end = rec[CtProp::CtEndConsume],
                   }
                );
             }
@@ -112,7 +98,7 @@ namespace ctb
                      .wine_id = wine_id, 
                      .pro_id = std::string{schema.pro_id},
 	   					.score_text = score, 
-                     .score_numeric = rec[schema.score_numeric] 
+                     .score_numeric = rec[schema.score_numeric], 
                   }                   
                );
             }

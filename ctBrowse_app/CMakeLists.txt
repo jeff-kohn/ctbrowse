@@ -41,12 +41,19 @@ target_sources(${TARGET_NAME}
      "App.cpp"
      "App.h"
      "app_constants.h"
+     "AppSettings.cpp"
+     "AppSettings.h"
+     "table_sync_helpers.cpp"
+     "table_sync_helpers.h"
      "CtCredentialManager.cpp"
      "CtCredentialManager.h"
+     "CtDatasetExportOptions.h"
      "MainFrame.cpp"
      "MainFrame.h"
      "wx_helpers.h"
 
+     "controls/AlignedStatusBarCtrl.cpp"
+     "controls/AlignedStatusBarCtrl.h"
      "controls/CheckBoxFilterCtrl.cpp"
      "controls/CheckBoxFilterCtrl.h"
      "controls/DrinkWindowCtrl.h"
@@ -66,6 +73,10 @@ target_sources(${TARGET_NAME}
 
      "dialogs/CredentialDialog.cpp"
      "dialogs/CredentialDialog.h"
+     "dialogs/ExportDatasetDialog.cpp"
+     "dialogs/ExportDatasetDialog.h"
+     "dialogs/PreferencesDialog.cpp"
+     "dialogs/PreferencesDialog.h"
      "dialogs/TableSyncDialog.cpp"
      "dialogs/TableSyncDialog.h"
 
@@ -111,6 +122,7 @@ target_sources(${TARGET_NAME}
      "views/DatasetOptionsView.h"
      "views/DetailsViewMyCellar.h"
      "resources/ctBrowse.manifest"
+     "resources/ctBrowse.natvis"
      "resources/resource.rc"
      ${${PROJECT_NAME}_VERSION_RESOURCE}
  )

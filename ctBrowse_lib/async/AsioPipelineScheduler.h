@@ -1,17 +1,27 @@
+/*******************************************************************
+ * @file AsioPipelineScheduler.h
+ *
+ * @brief stdexec scheduler that runs work on an asio executor and honors stop requests.
+ *
+ * @copyright Copyright © 2025 Jeff Kohn. All rights reserved.
+ *******************************************************************/
 #pragma once
 
 #include <asio/any_io_executor.hpp>
-#include <asio/executor_work_guard.hpp>
-#include <asio/io_context.hpp>
-#include <exec/asio/use_sender.hpp>
-#include <exec/task.hpp>
+#include <asio/post.hpp>
+#include <stdexec/execution.hpp>
 
-#include <filesystem>
+#include <exception>
+#include <utility>
 
 
-namespace ctb
+namespace ctb::async
 {
-   // satisfies the scheduler concept for use with a stdexec pipeline via continues_on()
+   /// @brief satisfies the stdexec scheduler concept so an asio executor can be used in a stdexec pipeline via continues_on().
+   ///
+   /// The schedule operation is a cancellation point: when the posted work runs on the asio executor, it checks the receiver's
+   /// stop token and completes with set_stopped() instead of set_value() if a stop has been requested. This matches the behavior
+   /// of exec::static_thread_pool, so hops to either scheduler behave the same way when a pipeline is canceled.
    struct AsioPipelineScheduler
    {
       using scheduler_concept = stdexec::scheduler_t;
@@ -19,13 +29,65 @@ namespace ctb
       asio::any_io_executor executor{};
 
 
-      // Named sender type (not auto) so AsioPipelineScheduler::schedule()'s return type
-      // isn't circularly dependent on stdexec::scheduler<AsioPipelineScheduler> itself.
+      /// @brief operation state for the schedule sender. Posts to the executor, then completes the receiver from the asio thread.
+      ///
+      /// Immovable because the posted handler refers back to this object by address.
+      template<typename Receiver>
+      class ScheduleOp
+      {
+      public:
+         using operation_state_concept = stdexec::operation_state_t;
+
+         ScheduleOp(asio::any_io_executor exec, Receiver rcvr) noexcept : m_executor{ std::move(exec) }, m_rcvr{ std::move(rcvr) }
+         {}
+
+         void start() & noexcept
+         {
+            try
+            {
+               asio::post(m_executor,
+                          [this]() noexcept
+                          {
+                             if (stdexec::get_stop_token(stdexec::get_env(m_rcvr)).stop_requested())
+                             {
+                                stdexec::set_stopped(std::move(m_rcvr));
+                             }
+                             else
+                             {
+                                stdexec::set_value(std::move(m_rcvr));
+                             }
+                          });
+            }
+            catch (...)
+            {
+               stdexec::set_error(std::move(m_rcvr), std::current_exception());
+            }
+         }
+
+         ~ScheduleOp() = default;
+
+         ScheduleOp(const ScheduleOp&)            = delete;
+         ScheduleOp(ScheduleOp&&)                 = delete;
+         ScheduleOp& operator=(const ScheduleOp&) = delete;
+         ScheduleOp& operator=(ScheduleOp&&)      = delete;
+
+      private:
+         asio::any_io_executor m_executor;
+         Receiver              m_rcvr;
+      };
+
+
+      /// @brief sender returned by schedule().
+      ///
+      /// Named type (not auto) so that schedule()'s return type isn't circularly dependent on
+      /// stdexec::scheduler<AsioPipelineScheduler> itself.
       class ScheduleSender
       {
       public:
-         using sender_concept    = stdexec::sender_t;
-         using scheduler_concept = stdexec::scheduler_t;
+         using sender_concept        = stdexec::sender_t;
+         using completion_signatures = stdexec::completion_signatures<stdexec::set_value_t(),
+                                                                      stdexec::set_error_t(std::exception_ptr),
+                                                                      stdexec::set_stopped_t()>;
 
          explicit ScheduleSender(asio::any_io_executor exec) noexcept : m_executor(std::move(exec))
          {}
@@ -34,7 +96,8 @@ namespace ctb
          {
             asio::any_io_executor executor;
 
-            constexpr auto query(stdexec::get_completion_scheduler_t<stdexec::set_value_t>, auto&&...) const noexcept -> AsioPipelineScheduler
+            [[nodiscard]] auto query(stdexec::get_completion_scheduler_t<stdexec::set_value_t>, auto&&...) const noexcept
+               -> AsioPipelineScheduler
             {
                return AsioPipelineScheduler{ executor };
             }
@@ -45,24 +108,10 @@ namespace ctb
             return Env{ m_executor };
          }
 
-         // The concrete raw sender type produced by asio::post(...) + use_sender.
-         using RawSender = decltype(asio::post(std::declval<asio::any_io_executor&>(), exec::asio::use_sender));
-
-         // Forward the wrapped sender's actual completion signatures rather than guessing.
-         // Must be a non-static member callable as sndr().get_completion_signatures(env...)
-         // (the "legacy member" completion-signatures customization point), accepting zero
-         // or one environment argument.
-         template<typename... Env>
-         [[nodiscard]] constexpr auto get_completion_signatures(const Env&...) const noexcept
-            -> stdexec::completion_signatures_of_t<RawSender>
-         {
-            return {};
-         }
-
          template<typename Receiver>
-         [[nodiscard]] auto connect(Receiver&& rcvr) const
+         [[nodiscard]] auto connect(Receiver rcvr) const noexcept -> ScheduleOp<Receiver>
          {
-            return stdexec::connect(asio::post(m_executor, exec::asio::use_sender), std::forward<Receiver>(rcvr));
+            return { m_executor, std::move(rcvr) };
          }
 
       private:
@@ -70,7 +119,7 @@ namespace ctb
       };
 
 
-      [[nodiscard]] ScheduleSender schedule() const noexcept
+      [[nodiscard]] auto schedule() const noexcept -> ScheduleSender
       {
          return ScheduleSender{ executor };
       }
@@ -79,6 +128,4 @@ namespace ctb
       bool operator==(const AsioPipelineScheduler& rhs) const = default;
    };
 
-
-
-}
+}   // namespace ctb::async

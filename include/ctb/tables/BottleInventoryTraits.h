@@ -60,7 +60,8 @@ namespace ctb
          { Prop::BottleNote,       FieldSchema { Prop::BottleNote,       PropType::String,     13 }},
          { Prop::PendingStoreName, FieldSchema { Prop::PendingStoreName, PropType::String,     11 }},
          { Prop::PendingOrderDate, FieldSchema { Prop::PendingOrderDate, PropType::Date,       12 }},
-         { Prop::WineAndVintage,   FieldSchema { Prop::WineAndVintage,   PropType::String,     {} }},
+         { Prop::WineAndVintage,   FieldSchema{ Prop::WineAndVintage,    PropType::String,     {} }},
+         { Prop::WineAndSize,      FieldSchema{ Prop::WineAndSize,       PropType::String,     {} }},
       });
 
       /// @brief list of display columns that will show in the list view
@@ -80,7 +81,7 @@ namespace ctb
       { 
          TableSort{ { Prop::WineName,   Prop::Vintage                           }, constants::SORT_OPTION_WINE_VINTAGE   },
          TableSort{ { Prop::Vintage,    Prop::WineName                          }, constants::SORT_OPTION_VINTAGE_WINE   },
-         TableSort{ { Prop::Location,   Prop::Bin,       Prop::WineAndVintage   }, constants::SORT_OPTION_LOC_BIN,       },
+         TableSort{ { Prop::Location,   Prop::Bin,       Prop::WineAndVintage   }, constants::SORT_OPTION_LOC_BIN      },
          TableSort{ { Prop::Locale,     Prop::WineName,  Prop::Vintage          }, constants::SORT_OPTION_LOCALE_WINE    },
          TableSort{ { Prop::Region,     Prop::WineName,  Prop::Vintage          }, constants::SORT_OPTION_REGION_WINE    },
          TableSort{ { Prop::CtScore,    Prop::MyScore,   Prop::WineName         }, constants::SORT_OPTION_SCORE_CT, true },
@@ -141,7 +142,10 @@ namespace ctb
          validateYear(rec[Vintage]);
 
          rec[WineAndVintage] = getWineAndVintage(rec);
-      }
+
+         auto size           = rec[Size].asStringView();
+         rec[WineAndSize]    = size == constants::LBL_SIZE_750ml ? rec[WineName]
+                                                                 : ctb::format("{} ({})", rec[WineName].asStringView(), size);      }
    };
 
    using BottleInventoryTable = CtDataTable<BottleInventoryTraits>;

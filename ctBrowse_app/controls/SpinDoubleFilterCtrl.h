@@ -74,7 +74,7 @@ namespace ctb::app
       SpinDoubleFilterCtrl(const DatasetEventSourcePtr& source, PropertyFilter filter, SpinParams params)
          : Base{ source },
            m_filter{ std::move(filter) },
-           m_spin_params{ std::move(params) }
+           m_spin_params{ params }
       {}
 
       void createWindow(wxWindow* parent) override;

@@ -7,24 +7,10 @@
  *********************************************************************/
 #include "DetailsViewBase.h"
 #include "panels/WineDetailMainPanel.h"
-#include "panels/WineDetailPendingPanel.h"
-#include "panels/WineDetailScorePanel.h"
-#include "panels/WineDetailTagsPanel.h"
-#include "panels/WineDetailTastingPanel.h"
-#include "panels/WineDetailValuePanel.h"
 
-#include <ctb/utility_chrono.h>
-#include <ctb/utility_http.h>
-
-#include <wx/collpane.h>
 #include <wx/commandlinkbutton.h>
 #include <wx/gdicmn.h>
-#include <wx/generic/statbmpg.h>
-#include <wx/hyperlink.h>
 #include <wx/sizer.h>
-#include <wx/stattext.h>
-#include <wx/textctrl.h>
-#include <wx/valgen.h>
 #include <wx/wupdlock.h>
 
 

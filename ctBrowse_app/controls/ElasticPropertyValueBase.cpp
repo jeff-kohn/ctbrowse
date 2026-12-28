@@ -1,6 +1,5 @@
 #include "ElasticPropertyValueBase.h"
 
-#include <ctb/tables/detail/field_helpers.h>
 #include <wx/valgen.h>
 
 namespace ctb::app
