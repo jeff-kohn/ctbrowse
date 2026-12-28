@@ -942,7 +942,7 @@ namespace ctb::app
          auto dataset_name    = getTableDescription(dataset->getTableId());
          if (collection_name != dataset_name)
          {
-            SetTitle(ctb::format("{} ({}) - {}", dataset->getCollectionName(), constants::APP_NAME_LONG, dataset_name));
+            SetTitle(ctb::format("{} ({}) - {}", dataset->getCollectionName(), dataset_name, constants::APP_NAME_LONG));
          }
          else
          {

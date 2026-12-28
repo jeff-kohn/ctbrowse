@@ -134,7 +134,7 @@ namespace ctb
 
          auto size        = rec[Size].asStringView();
          rec[WineAndSize] = (size == constants::LBL_SIZE_750ml) ? rec[WineName]
-                                                                : ctb::format("{} ()", rec[WineName].asStringView(), size);
+                                                                : ctb::format("{} ({})", rec[WineName].asStringView(), size);
       }
    };
 
