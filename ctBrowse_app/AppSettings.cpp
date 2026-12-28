@@ -122,7 +122,6 @@ namespace ctb::app
    {
       tryExpandEnvironmentVars(folder_path);
       auto fp          = fs::path{ folder_path };
-      auto folder_name = enum_to_string(folder);
 
       if (!fs::exists(fp))
       {
@@ -134,7 +133,7 @@ namespace ctb::app
                            folder_path };
 
       std::unique_lock lock{ m_mutex };
-      switch (folder)
+      switch (folder) // NOLINT
       {
          case AppFolder::Labels:
             m_settings.label_folder = folder_path;
