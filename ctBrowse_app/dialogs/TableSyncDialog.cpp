@@ -15,7 +15,6 @@
 #include <wx/stattext.h>
 #include <wx/valgen.h>
 
-#include <algorithm>
 #include <utility>
 
 namespace ctb::app

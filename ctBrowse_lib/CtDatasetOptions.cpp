@@ -1,8 +1,6 @@
 #include "ctb/model/CtDatasetOptions.h"
 #include "ctb/json_serialization.h"
 
-#include <boost/algorithm/string/case_conv.hpp>
-#include <ctb/model/CtDataset.h>
 #include <ctb/model/ScopedDatasetFreeze.h>
 
 namespace ctb
@@ -131,37 +129,5 @@ namespace ctb
 
       if (ec) throw Error{ glz::format_error(ec), Error::Category::ParseError };
    }
-
-
-   //auto CtDatasetOptions::enumerateOptionFiles(const fs::path&  folder,   //
-   //                                            TableId          table_id,
-   //                                            std::string_view file_type) -> std::vector<CtDatasetOptions>
-   //{
-   //   std::vector<CtDatasetOptions> results{};
-
-   //   if (fs::exists(folder))
-   //   {
-   //      for (const auto& dir_entry : fs::directory_iterator{ folder })
-   //      {
-   //         if (dir_entry.is_regular_file())
-   //         {
-   //            auto file_path = dir_entry.path();
-   //            if (boost::iequals(file_type, file_path.extension().c_str()))
-   //            {
-   //               try
-   //               {
-   //                  results.push_back(CtDatasetOptions::retrieveOptions(file_path));
-   //               }
-   //               catch (...)
-   //               {
-   //                  SPDLOG_DEBUG("Error loading DatasetOptions from '{}'. {}", file_path.generic_string(), packageError().formattedMessage());
-   //               }
-   //            }
-   //         }
-   //      }
-   //   }
-
-   //   return results;
-   //}
 
 }   // namespace ctb

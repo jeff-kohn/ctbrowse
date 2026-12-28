@@ -7,8 +7,6 @@
 #include <wx/panel.h>
 
 
-class wxTextCtrl;
-
 namespace ctb::app
 {
    /// @brief A wxPanel-derived class that displays details about a wine, handling dataset events and rendering relevant fields.

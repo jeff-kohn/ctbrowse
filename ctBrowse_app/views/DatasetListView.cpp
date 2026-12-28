@@ -10,8 +10,6 @@
 #include "MainFrame.h"
 #include "wx_helpers.h"
 
-#include <ctb/model/CtDataset.h>
-
 #include <wx/menu.h>
 #include <wx/persist/dataview.h>
 #include <wx/wupdlock.h>

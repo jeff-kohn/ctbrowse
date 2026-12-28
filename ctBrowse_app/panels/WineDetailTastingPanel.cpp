@@ -3,9 +3,7 @@
 
 #include <wx/sizer.h>
 #include <wx/stattext.h>
-#include <wx/textctrl.h>
 #include <wx/valgen.h>
-#include <wx/wupdlock.h>
 
 namespace ctb::app
 {

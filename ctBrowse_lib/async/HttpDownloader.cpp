@@ -5,7 +5,6 @@
 
 #include <glaze/net/http_client.hpp>
 #include <memory>
-#include <openssl/ssl.h>
 #include <utility>
 
 namespace ctb::async

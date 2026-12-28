@@ -2,7 +2,6 @@
 
 #include <ctb/model/CtDatasetMgr.h>
 #include <wx/mstream.h>
-#include <wx/sizer.h>
 
 
 namespace ctb::app

@@ -7,7 +7,6 @@
  *********************************************************************/
 #include "PreferencesDialog.h"
 
-#include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/filepicker.h>

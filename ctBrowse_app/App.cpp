@@ -7,22 +7,19 @@
  *********************************************************************/
 
 #include "App.h"
-#include "CtCredentialManager.h"
 #include "MainFrame.h"
 #include "table_sync_helpers.h"
 
 #include <ctb/model/CtDatasetMgr.h>
 
-#include <wx/fileconf.h>
+#include <wx/image.h>
 #include <wx/msgdlg.h>
 #include <wx/notifmsg.h>
 #include <wx/stdpaths.h>
-#include <wx/xrc/xmlres.h>
 
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
-#include <future>
 
 namespace ctb::app
 {

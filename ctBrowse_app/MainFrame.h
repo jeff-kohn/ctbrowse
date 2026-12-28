@@ -10,18 +10,15 @@
 #include "App.h"
 #include <ctb/model/DatasetEventHandler.h>
 
-
 #include <wx/event.h>
 #include <wx/frame.h>
 
 #include <memory>
 
 /// forward declare wx classes to avoid header pollution.
-class wxBoxSizer;
 class wxMenu;
 class wxMenuBar;
 class wxSearchCtrl;
-class wxSplitterWindow;
 class wxStatusBar;
 class wxToolBar;
 
@@ -53,8 +50,6 @@ namespace ctb::app
       {
          SetStatusText(ctb::format(fmt_str, std::forward<Args>(args)...));
       }
-
-      void notifySuccess(std::string_view title, std::string_view message);
 
       /// @brief Type alias for a wxMenu smart ptr
       using wxMenuPtr = std::unique_ptr<wxMenu>;

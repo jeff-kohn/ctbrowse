@@ -14,14 +14,6 @@
 #include "ctb/tables/WineListTraits.h"
 #include "ctb/tables/table_data.h"
 
-#include <asio/awaitable.hpp>
-#include <asio/read.hpp>
-#include <asio/use_awaitable.hpp>
-#include <exec/static_thread_pool.hpp>
-#include <fmt/std.h>
-
-#include <exception>
-
 
 namespace ctb
 {

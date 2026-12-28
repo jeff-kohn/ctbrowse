@@ -8,7 +8,6 @@
 #pragma once
 
 #include <ctb/ctb.h>
-#include <ctb/interfaces/IDataset.h>
 #include <ctb/tables/CtSchema.h>
 #include <ctb/tables/table_data.h>
 

@@ -100,8 +100,6 @@ namespace ctb::app
       AppSettingsPtr         m_settings{};
       MainFrame*             m_main_frame{};
       indirect<CtDatasetMgr> m_dataset_mgr;
-      void                   onMainFrameClosed(wxCloseEvent&);
-      
 
       /// @brief this gets called after logging, config store, secret store, etc have been set up and will
       ///        configure the dataset manager service including async background service for downloads.

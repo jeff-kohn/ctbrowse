@@ -9,7 +9,6 @@
 #include <wx/timer.h>
 #include <wx/weakref.h>
 
-class wxSizer;
 
 namespace ctb::app
 {

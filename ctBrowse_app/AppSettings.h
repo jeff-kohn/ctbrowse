@@ -6,6 +6,7 @@
 #include "wx_helpers.h"
 
 #include <ctb/CredentialWrapper.h>
+#include <ctb/interfaces/IDataset.h>
 #include <ctb/tables/table_data.h>
 
 #include <shared_mutex>

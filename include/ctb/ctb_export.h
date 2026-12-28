@@ -3,7 +3,6 @@
 #include "ctb/ctb.h"
 #include "ctb/interfaces/IDataset.h"
 #include "ctb/tables/CtSchema.h"
-#include <sstream>
 
 namespace ctb
 {

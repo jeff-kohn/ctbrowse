@@ -7,7 +7,6 @@
  *********************************************************************/
 #include "MainFrame.h"
 #include "App.h"
-#include "CtCredentialManager.h"
 #include "table_sync_helpers.h"
 
 #include "dialogs/ExportDatasetDialog.h"
@@ -22,19 +21,14 @@
 #include <ctb/utility_chrono.h>
 #include <ctb/utility_http.h>
 
-#include "wx_helpers.h"
-
 #include <wx/artprov.h>
 #include <wx/bitmap.h>
 #include <wx/filedlg.h>
 #include <wx/frame.h>
 #include <wx/gdicmn.h>
 #include <wx/icon.h>
-#include <wx/image.h>
 #include <wx/menu.h>
-#include <wx/notifmsg.h>
 #include <wx/persist/toplevel.h>
-#include <wx/sizer.h>
 #include <wx/srchctrl.h>
 #include <wx/statusbr.h>
 #include <wx/stockitem.h>
@@ -129,7 +123,7 @@ namespace ctb::app
 
       popup_menu->AppendSeparator();
       popup_menu->Append(new wxMenuItem{ popup_menu.get(), CmdId::CMD_ONLINE_ADD_TASTING_NOTE, constants::CMD_ONLINE_ADD_TASTING_NOTE_LBL,
-                                         constants::CMD_ONLINE_ADD_TASTING_NOTE_LBL, wxITEM_NORMAL });
+                                         constants::CMD_ONLINE_ADD_TASTING_NOTE_TIP, wxITEM_NORMAL });
 
       auto dataset = m_event_source->getDataset();
       if (dataset->getTableId() != TableId::Pending)   // could be confusing whether accepting pending or adding new order
@@ -143,7 +137,7 @@ namespace ctb::app
       {
          popup_menu->AppendSeparator();
          popup_menu->Append(new wxMenuItem{ popup_menu.get(), CmdId::CMD_ONLINE_DRINK_REMOVE, constants::CMD_ONLINE_DRINK_REMOVE_LBL,
-                                            constants::CMD_ONLINE_DRINK_REMOVE_LBL, wxITEM_NORMAL });
+                                            constants::CMD_ONLINE_DRINK_REMOVE_TIP, wxITEM_NORMAL });
       }
 
       // only show these in Pending view for now, might want to reconsider for other views that have pending qtry
@@ -153,7 +147,7 @@ namespace ctb::app
          popup_menu->Append(new wxMenuItem{ popup_menu.get(), CmdId::CMD_ONLINE_ACCEPT_PENDING, constants::CMD_ONLINE_ACCEPT_PENDING_LBL,
                                             constants::CMD_ONLINE_ACCEPT_PENDING_TIP, wxITEM_NORMAL });
          popup_menu->Append(new wxMenuItem{ popup_menu.get(), CmdId::CMD_ONLINE_EDIT_ORDER, constants::CMD_ONLINE_EDIT_ORDER_LBL,
-                                            constants::CMD_ONLINE_EDIT_ORDER_LBL, wxITEM_NORMAL });
+                                            constants::CMD_ONLINE_EDIT_ORDER_TIP, wxITEM_NORMAL });
       }
 
       return popup_menu;
@@ -342,16 +336,16 @@ namespace ctb::app
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_ADD_TO_CELLAR, constants::CMD_ONLINE_ADD_TO_CELLAR_LBL,
                                         constants::CMD_ONLINE_ADD_TO_CELLAR_TIP, wxITEM_NORMAL });
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_ADD_TASTING_NOTE, constants::CMD_ONLINE_ADD_TASTING_NOTE_LBL,
-                                        constants::CMD_ONLINE_ADD_TASTING_NOTE_LBL, wxITEM_NORMAL });
+                                        constants::CMD_ONLINE_ADD_TASTING_NOTE_TIP, wxITEM_NORMAL });
 
       menu_wine->AppendSeparator();
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_ACCEPT_PENDING, constants::CMD_ONLINE_ACCEPT_PENDING_LBL,
                                         constants::CMD_ONLINE_ACCEPT_PENDING_TIP, wxITEM_NORMAL });
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_EDIT_ORDER, constants::CMD_ONLINE_EDIT_ORDER_LBL,
-                                        constants::CMD_ONLINE_EDIT_ORDER_LBL, wxITEM_NORMAL });
+                                        constants::CMD_ONLINE_EDIT_ORDER_TIP, wxITEM_NORMAL });
       menu_wine->AppendSeparator();
       menu_wine->Append(new wxMenuItem{ menu_wine, CmdId::CMD_ONLINE_DRINK_REMOVE, constants::CMD_ONLINE_DRINK_REMOVE_LBL,
-                                        constants::CMD_ONLINE_DRINK_REMOVE_LBL, wxITEM_NORMAL });
+                                        constants::CMD_ONLINE_DRINK_REMOVE_TIP, wxITEM_NORMAL });
 
       m_menu_bar->Append(menu_wine, constants::LBL_MENU_WINE);
       SetMenuBar(m_menu_bar);

@@ -1,6 +1,8 @@
 #include "ctb/ctb_export.h"
 #include "ctb/utility.h"
 
+#include <sstream>
+
 namespace ctb
 {
    namespace

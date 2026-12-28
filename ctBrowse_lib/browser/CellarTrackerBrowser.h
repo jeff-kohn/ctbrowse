@@ -5,7 +5,6 @@
 #include "async/pipeline_steps.h"
 
 #include <asio/io_context.hpp>
-#include <exec/task.hpp>
 
 
 namespace ctb
@@ -116,9 +115,6 @@ namespace ctb
                                                            uint16_t    num_retries,
                                                            DurationT   retry_delay,
                                                            double      backoff_factor) noexcept;
-
-      // will throw an exception if called when status() returns anything but Ready
-      void checkStatus() noexcept(false);
 
       // debug logging, no-op in release builds
       asio::awaitable<void> traceHtml(std::string session_id);

@@ -1,5 +1,4 @@
 #include "utility_win32.h"
-#include "ctb/utility.h"
 
 #include <fmt/std.h>
 #include <string>

@@ -35,25 +35,6 @@ namespace ctb::app::DatasetDefaultOptions
    }
 
 
-   auto retrieveDefaultOptions(const DatasetPtr& dataset) -> CtDatasetOptions
-   {
-      auto table_id = dataset->getTableId();
-
-      if (auto file_result = retrieveDefaultOptions(table_id); file_result.has_value())
-      {
-         return file_result.value();
-      }
-
-      return CtDatasetOptions{
-         .table_id        = table_id,
-         .collection_name = dataset->getCollectionName(),
-         .active_sort     = dataset->activeSort(),
-         .multival_filters{ std::from_range, vws::values(dataset->multivalFilters().activeFilters()) },
-         .prop_filters{ std::from_range, vws::values(dataset->propFilters().activeFilters())     },
-      };
-   }
-
-
    void applyDefaultOptions(DatasetPtr& dataset)
    {
       auto result = retrieveDefaultOptions(dataset->getTableId());
@@ -61,12 +42,6 @@ namespace ctb::app::DatasetDefaultOptions
       {
          result->applyToDataset(dataset);
       }
-   }
-
-
-   void saveDefaultOptions(const CtDatasetOptions& options) noexcept(false)
-   {
-      CtDatasetOptions::saveOptions(options, getDefaultOptionsPath(options.table_id), true);
    }
 
 

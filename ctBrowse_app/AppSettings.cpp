@@ -8,7 +8,6 @@
 #include <fmt/std.h>
 #include <memory>
 #include <wx/fileconf.h>
-#include <wx/stdpaths.h>
 
 namespace ctb::app
 {

@@ -19,7 +19,6 @@
 
 
 class wxChoice;
-class wxNotebook;
 
 
 namespace ctb::app

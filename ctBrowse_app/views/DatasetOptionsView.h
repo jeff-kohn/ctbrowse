@@ -8,20 +8,15 @@
 #pragma once
 
 #include "App.h"
-#include "ctb/model/CtDatasetOptions.h"
 
 #include <ctb/model/DatasetEventHandler.h>
 
 #include <wx/panel.h>
-#include <wx/spinctrl.h>
 
 
 // forward declare member pointers to avoid header pollution.
-class wxBoxSizer;
-class wxChoice;
 class wxStaticBoxSizer;
 class wxStaticText;
-class wxSlider;
 
 
 namespace ctb::app

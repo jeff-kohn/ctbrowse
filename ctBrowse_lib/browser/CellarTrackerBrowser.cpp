@@ -3,10 +3,7 @@
 #include "ctb/utility_chrono.h"
 #include "ctb/utility_http.h"
 
-#include <asio/dispatch.hpp>
-#include <asio/this_coro.hpp>
 #include <boost/algorithm/string/case_conv.hpp>
-#include <exec/asio/use_sender.hpp>
 #include <fmt/chrono.h>
 
 #include <utility>
@@ -197,8 +194,8 @@ namespace ctb
             }
 
             // navigate to login page. If we're already logged in it will redirect to main page
-            static constexpr auto CT_LOGIN_URL   = "https://www.cellartracker.com/password.asp"sv;
-            static constexpr auto CT_DEFAULT_URL = "https://www.cellartracker.com/default.asp"sv;
+            static constexpr std::string_view CT_LOGIN_URL{ constants::URL_CT_LOGIN_FORM };
+            static constexpr auto             CT_DEFAULT_URL = "https://www.cellartracker.com/default.asp"sv;
 
             auto nav_result = co_await m_browser->coroNavigate(session->sessionId(), std::string{ CT_LOGIN_URL });
             boost::to_lower(nav_result.url);
@@ -267,13 +264,6 @@ namespace ctb
       co_return retval.result.value;
    }
 
-
-   void CellarTrackerBrowser::checkStatus() noexcept(false)
-   {
-      auto current_status = status();
-      if (current_status != Status::Ready)
-         throw ctb::Error(Error::Category::GeneralError, constants::FMT_ERROR_HEADLESS_BROWSER_INVALID_STATUS, current_status);
-   }
 
    awaitable<void> ctb::CellarTrackerBrowser::traceHtml([[maybe_unused]] std::string session_id)
    {

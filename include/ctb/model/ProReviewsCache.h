@@ -57,9 +57,6 @@ namespace ctb
          swap(m_drink_windows, other.m_drink_windows);
       }
 
-      auto getCtDrinkWindow(uint64_t wine_id) const -> std::string;
-
-
       /// @brief Load cache data from the supplied table, replacing any existing data.
       /// @param tbl 
       void loadCache(const ProReviewsCacheTable& tbl);

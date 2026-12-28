@@ -8,7 +8,6 @@
 #pragma once
 
 #include "ctb/concepts.h"
-#include "ctb/utility.h"
 #include "ctb/utility_templates.h"
 
 #include <wx/arrstr.h>

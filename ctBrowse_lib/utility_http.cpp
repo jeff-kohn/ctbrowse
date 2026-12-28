@@ -1,5 +1,4 @@
 #include "ctb/utility_http.h"
-#include "external/HttpStatusCodes.h"
 
 #include <boost/algorithm/string.hpp>
 

@@ -11,22 +11,13 @@
 #include "controls/SpinDoubleFilterCtrl.h"
 #include "panels/SortOptionsPanel.h"
 #include "views/DatasetOptionsView.h"
-#include "wx_helpers.h"
 
 #include <ctb/model/ScopedDatasetFreeze.h>
-#include <ctb/utility_chrono.h>
 
-#include <wx/button.h>
-#include <wx/choice.h>
-#include <wx/dataview.h>
 #include <wx/gdicmn.h>
-#include <wx/panel.h>
-#include <wx/radiobut.h>
 #include <wx/sizer.h>
-#include <wx/slider.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
-#include <wx/valgen.h>
 
 #include <string>
 #include <string_view>

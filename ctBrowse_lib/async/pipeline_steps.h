@@ -15,6 +15,7 @@
 #include "ctb/utility.h"
 #include "ctb/utility_http.h"
 
+#include <external/HttpStatusCodes.h>
 #include <stdexec/execution.hpp>
 
 #include <exception>

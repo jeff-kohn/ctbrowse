@@ -10,7 +10,6 @@
 
 #include <wx/checkbox.h>
 #include <wx/sizer.h>
-#include <wx/textctrl.h>
 #include <wx/valgen.h>
 
 namespace ctb::app
