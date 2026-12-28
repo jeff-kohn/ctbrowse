@@ -36,6 +36,7 @@ namespace ctb
       /// @brief enum for categorizing errors. may be useful for determining context for error_code value.
       enum class Category : uint8_t
       {
+         AuthenticationError,
          ArgumentError,
          DatasetError,
          FileError,

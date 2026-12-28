@@ -2,10 +2,13 @@
 #pragma once
 
 #include "app_constants.h"
+#include "CtDatasetExportOptions.h"
 #include "wx_helpers.h"
 
 #include <ctb/CredentialWrapper.h>
 #include <ctb/tables/table_data.h>
+
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -58,7 +61,7 @@ namespace ctb::app
       Defaults,            // any file here matching the name of a standard collection will be used as the default settings for that collection
       Favorites,           // user-saved collection files
       Labels,              // where label images should be stored/retrieved.
-      Logs,                // where log file is stored.
+      Logs,                // where log file is stored. Defaults to the local (non-roaming) cache folder rather than a subfolder of root.
       Tables,              // where the data tables (i.e. CSV files) are stored.
    };
 
@@ -94,32 +97,32 @@ namespace ctb::app
       auto isLabelDownloadEnabled() const -> bool;
       void setLabelDownloadEnabled(bool enabled);
 
-      /// @brief get/set the folder where the web browser for label downloads will be store profile/cache data. Note that changing this does NOT
+      /// @brief get/set the folder where the web browser for label downloads will store profile/cache data. Note that changing this does NOT
       /// migrate any existing files, this is just a settings class. If set() is called for non-existent path
       /// and attempt will be made to create the folder, if unsuccessful an exception will be thrown.
-      auto getWebDataFolder() const -> const std::string&;
+      auto getWebDataFolder() const -> std::string;
       void setWebDataFolder(std::string folder_path);
 
       
       /// @brief get/set the folder where the web browser for label downloads will be stored. Note that changing this does NOT
       /// migrate any existing files, this is just a settings class. If set() is called for non-existent path
       /// an attempt will be made to create the folder, if unsuccessful an exception will be thrown.
-      auto getWebClientPath() const -> const std::string&;
+      auto getWebClientPath() const -> std::string;
       void setWebClientPath(std::string app_path);
 
-
       /// @brief get the list of tables that should be synchronized by default
-      auto getDefaultSyncTables() -> const TableIdVec&
-      {
-         return m_settings.default_sync_tables;
-      }
+      [[nodiscard]] auto getDefaultSyncTables() const -> TableIdVec;
+
 
       /// @brief specify the list of tables that should be synchronized by default
-      template<rng::input_range RngT> requires std::same_as<std::remove_cvref<rng::range_value_t<RngT>>, TableId>
+      void setDefaultSyncTables(TableIdVec tables);
+
+      /// @brief Range version of setDefaultSyncTables
+      template<rng::input_range RngT> requires std::same_as<std::remove_cvref_t<rng::range_value_t<RngT>>, TableId>
       void setDefaultSyncTables(RngT&& tables)
       {
          std::vector<TableId> sync_tables{ std::from_range, std::forward<RngT>(tables) };
-         m_settings.default_sync_tables.swap(sync_tables);
+         setDefaultSyncTables(sync_tables);
       }
 
       /// @brief retrieve the saved credential for connecting to CT website, if it exists.
@@ -128,17 +131,36 @@ namespace ctb::app
       /// @return the requested credential if successful, a ctb::Error if not.
       auto getCtCredential(bool prompt_if_missing = false) -> CredentialResult;
 
-      /// @brief Get the current config object. This should go away once we move the rest of the settings into this class so we
-      /// can just put everything into a json file.
+
+      /// @brief Delete the saved CT credential (e.g. if it's invalid and user needs to be re-prompted)
+      /// @return true if successfully deleted, false otherwise.
+      auto deleteCtCredential() -> bool;
+
+         /// @brief get export options for a dataset
       ///
-      /// AFAIK the wxWidgets config store is not thread-safe, since multiple calls to SetPath() would be problematic. This should only be used from UI thread.
-      auto getConfig(std::string_view initial_path = ScopedConfigPath::CONFIG_ROOT) const noexcept(false) -> ScopedConfigPath;
+      /// collection name is the "primary key". if no saved options are found for the collection a default instance for the underlying table will be returned.
+      auto getExportOptionsForDataset(const DatasetPtr& ds) -> CtDatasetExportOptions;
+
+
+      /// @brief
+      /// @param collection_name
+      /// @param table_id
+      /// @return
+      auto getExportOptionsForCollection(std::string_view collection_name) -> std::expected<CtDatasetExportOptions, ctb::Error>;
+
+
+      /// @brief serialize the options to the config store
+      /// @param options
+      void saveDefaultExportOptions(const CtDatasetExportOptions& export_options) noexcept(false);
+
 
    private:
       static constexpr auto JSON_SETTINGS_PROP = "json_settings"sv;
 
       void load();
       void save();
+
+      using ExportSettingsMap = std::map<std::string, CtDatasetExportOptions, std::less<> >;
 
       struct JsonData
       {
@@ -150,11 +172,22 @@ namespace ctb::app
          bool        sync_data_on_startup{ false };
          std::string web_client_data_folder{ ctb::format(constants::FMT_DEFAULT_BROWSER_DATA_PATH, constants::APP_NAME_LONG) };
          std::string web_client_app_path{ constants::DEFAULT_BROWSER_EXE_PATH };
+         ExportSettingsMap export_settings{};
       };
 
       std::string m_user_data_folder{};
       std::string m_log_folder{};
+      mutable std::shared_mutex m_mutex{};
+
       JsonData m_settings{};
+
+
+      /// @brief Get the current config object. This should go away once we move the rest of the settings into this class so we
+      /// can just put everything into a json file.
+      ///
+      /// AFAIK the wxWidgets config store is not thread-safe, since multiple calls to SetPath() would be problematic. This should only be used from UI thread.
+      auto getConfig(std::string_view initial_path = ScopedConfigPath::CONFIG_ROOT) const noexcept(false) -> ScopedConfigPath;
+
    };
 
 }   // namespace ctb::app

@@ -40,9 +40,9 @@ namespace ctb
       Consumed,       /// Consumed Bottles
       Availability,   /// Ready to Drink(Drinkability) report
       Tag,            /// Wishlists
-      ProReview,      /// Your manually - entered Professional Reviews
-      Bottles,    /// A special raw view showing all bottles with a BottleState parameter(-1 for pending, 1 for in - stock, 0 for consumed)
-      FoodTags,   /// Your food pairing tags
+      //ProReview,      /// Your manually - entered Professional Reviews
+      //Bottles,    /// A special raw view showing all bottles with a BottleState parameter(-1 for pending, 1 for in - stock, 0 for consumed)
+      //FoodTags,   /// Your food pairing tags
    };
 
 
@@ -74,9 +74,9 @@ namespace ctb
       { TableId::Consumed,     constants::TABLE_NAME_CONSUMED     },
       { TableId::Availability, constants::TABLE_NAME_AVAILABILITY },
       { TableId::Tag,          constants::TABLE_NAME_TAG          },
-      { TableId::ProReview,    constants::TABLE_NAME_PROREVIEW    },
-      { TableId::Bottles,      constants::TABLE_NAME_BOTTLES      },
-      { TableId::FoodTags,     constants::TABLE_NAME_FOODTAGS     },
+      //{ TableId::ProReview,    constants::TABLE_NAME_PROREVIEW    },
+      //{ TableId::Bottles,      constants::TABLE_NAME_BOTTLES      },
+      //{ TableId::FoodTags,     constants::TABLE_NAME_FOODTAGS     },
    };
 
 

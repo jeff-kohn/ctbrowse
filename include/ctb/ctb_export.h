@@ -1,3 +1,5 @@
+#pragma once
+
 #include "ctb/ctb.h"
 #include "ctb/interfaces/IDataset.h"
 #include "ctb/tables/CtSchema.h"
@@ -5,9 +7,6 @@
 
 namespace ctb
 {
-
-   struct ExportFieldMapping
-   {};
 
    /// @brief serialize a dataset to columnar text format.
    /// @param ds       - dataset to export
@@ -29,5 +28,6 @@ namespace ctb
                                               char                                      sep_char = '\t') noexcept(false);
 
    void exportDatasetToFile(const fs::path& target_path, const DatasetPtr& ds, std::span<const CtProp> props, char sep_char = '\t');
+
 }   // namespace ctb
 

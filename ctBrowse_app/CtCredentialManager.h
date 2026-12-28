@@ -15,7 +15,10 @@ namespace ctb::app
       auto credentialExists(std::string_view cred_name) -> bool;
 
       [[nodiscard]] auto loadCredential(std::string_view cred_name) -> CredentialResult;
+
       auto saveCredential(CredentialWrapper& cred) -> bool;
+
+      auto deleteCredential(std::string_view cred_name) -> bool;
    };
 
    /// @brief wxWidgets-derived implementation of ctb::CredentialPromptFunc

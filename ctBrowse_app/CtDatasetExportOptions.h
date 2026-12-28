@@ -7,14 +7,13 @@
 *********************************************************************/
 #pragma once
 
-#include "App.h"
-
 #include <ctb/ctb.h>
 #include <ctb/interfaces/IDataset.h>
 #include <ctb/tables/CtSchema.h>
 #include <ctb/tables/table_data.h>
 
 #include <string>
+#include <filesystem>
 
 namespace ctb::app
 {
@@ -36,24 +35,5 @@ namespace ctb::app
       // default is just a file name, no path.
       fs::path target_path{ ctb::format("{}.{}", collection_name, DEFAULT_EXTENSION) };
    };
-
-
-   /// @brief get export options for a dataset
-   ///
-   /// collection name is the "primary key". if no saved options are found for the collection a default instance for the underlying table will be returned.
-   auto getExportOptionsForDataset(const DatasetPtr &ds) -> CtDatasetExportOptions;
-
-
-   /// @brief
-   /// @param collection_name
-   /// @param table_id
-   /// @return
-   auto getExportOptionsForCollection(std::string_view collection_name) -> std::expected<CtDatasetExportOptions, ctb::Error>;
-
-
-   /// @brief serialize the options to the config store
-   /// @param options
-   void saveDefaultExportOptions(const CtDatasetExportOptions &export_options) noexcept(false);
-
 
 }   // namespace ctb::app

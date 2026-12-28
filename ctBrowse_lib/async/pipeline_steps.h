@@ -46,7 +46,7 @@ namespace ctb::async
             throw ctb::Error{
                HttpStatus::toInt(HttpStatus::Code::Unauthorized),
                constants::ERROR_STR_AUTHENTICATION_FAILED,
-               Error::Category::NetworkError,
+               Error::Category::AuthenticationError,
             };
          }
       }

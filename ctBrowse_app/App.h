@@ -11,16 +11,12 @@
 #include "AppSettings.h"
 #include "wx_helpers.h"
 
+#include <ctb/model/CtDatasetMgr.h>
 #include <ctb/log.h>
 #include <external/indirect.h>
 #include <wx/app.h>
 #include <wx/windowptr.h>
 
-
-namespace ctb
-{
-   class CtDatasetMgr;
-}
 
 namespace ctb::app
 {

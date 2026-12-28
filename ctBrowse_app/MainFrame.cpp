@@ -8,7 +8,7 @@
 #include "MainFrame.h"
 #include "App.h"
 #include "CtCredentialManager.h"
-#include "CtDatasetExportOptions.h"
+#include "table_sync_helpers.h"
 
 #include "dialogs/ExportDatasetDialog.h"
 #include "dialogs/PreferencesDialog.h"
@@ -62,7 +62,7 @@ namespace ctb::app
             case CMD_COLLECTION_PURCHASED_WINE  : return TableId::Purchase;
             case CMD_COLLECTION_TAGGED_WINES    : return TableId::Tag;
             case CMD_COLLECTION_TASTING_NOTES   : return TableId::Notes;
-            default                             : throw Error(Error::Category::ArgumentError, "Table corresponding to ID {} not found.", event_id);
+            default: throw Error(Error::Category::ArgumentError, "Table corresponding to ID {} not found.", event_id);
          }
       }
 
@@ -107,13 +107,6 @@ namespace ctb::app
          wxGetApp().displayErrorMessage(packageError(), true);
          throw;
       }
-   }
-
-
-   void MainFrame::notifySuccess(std::string_view title, std::string_view message)
-   {
-      (void)title;
-      (void)message;
    }
 
 
@@ -164,6 +157,15 @@ namespace ctb::app
       }
 
       return popup_menu;
+   }
+
+   auto MainFrame::currentCollection() const -> std::optional<TableId>
+   {
+      auto ds = getDataset(false);
+
+      if (ds) return ds->getTableId();
+
+      return {};
    }
 
 
@@ -274,13 +276,8 @@ namespace ctb::app
       menu_file->Append(menu_sync_data);
       menu_file->AppendSeparator();
 
-      auto* menu_file_preferences = new wxMenuItem{
-         menu_file,
-         CmdId::CMD_FILE_PREFERENCES,
-         constants::CMD_FILE_PREFERENCES_LBL,
-         constants::CMD_FILE_PREFERENCES_TIP,
-         wxITEM_NORMAL
-      };
+      auto* menu_file_preferences = new wxMenuItem{ menu_file, CmdId::CMD_FILE_PREFERENCES, constants::CMD_FILE_PREFERENCES_LBL,
+                                                    constants::CMD_FILE_PREFERENCES_TIP, wxITEM_NORMAL };
       menu_file->Append(menu_file_preferences);
       menu_file->AppendSeparator();
 
@@ -409,7 +406,6 @@ namespace ctb::app
       {
          wxGetApp().displayErrorMessage(packageError(), true);
       }
-
    }
 
 
@@ -469,49 +465,6 @@ namespace ctb::app
    }
 
 
-   namespace
-   {
-      auto getCollectionsForTable(TableId table_id, fs::path collection_folder) -> std::vector<CtDatasetOptions>
-      {
-         return enumFilesOfType(constants::STR_DATASET_COLLECTION_EXTENSION, collection_folder)
-              | vws::transform(&CtDatasetOptions::loadOptionsFile)
-              | vws::filter(
-                   [&table_id](const auto& options)
-                   {
-                      return options.table_id == table_id;
-                   })
-              | rng::to<std::vector>();
-      };
-
-      void runAutoExportsForTable(TableId table_id)
-      {
-         const auto export_collections_folder = wxGetApp().settings().getDataFolder(AppFolder::AutoExport);
-         const auto export_collections        = getCollectionsForTable(table_id, export_collections_folder);
-
-         DatasetPtr ds{}; // don't load until we're sure we need it.
-
-         for (const auto& collection : export_collections)
-         {
-            try
-            {
-               if (!ds)
-               {
-                  ds = wxGetApp().getDatasetManager().loadDataset(table_id);
-               }
-               collection.applyToDataset(ds);
-               auto export_options = getExportOptionsForDataset(ds);
-               exportDatasetToFile(export_options.target_path, ds, export_options.props_to_export | rng::to<std::vector>());
-            }
-            catch (...)
-            {
-               log::error("Error processing auto-export for collection '{}'. {}",
-                          collection.collection_name,
-                          packageError().formattedMessage());
-            }
-         }
-      }
-   }   // namespace
-
    void MainFrame::onMenuFileSyncData([[maybe_unused]] wxCommandEvent& event)
    {
       try
@@ -519,10 +472,7 @@ namespace ctb::app
          TableSyncDialog dlg(this);
          if (dlg.ShowModal() != wxID_OK) return;
 
-         CtCredentialManager cred_mgr{};
-         const auto*         cred_name   = constants::CELLARTRACKER_DOT_COM;
-         auto                prompt_msg  = ctb::format(constants::FMT_CREDENTIALDLG_PROMPT_MSG, cred_name);
-         auto                cred_result = cred_mgr.loadCredential(cred_name, prompt_msg, true);
+         auto cred_result = wxGetApp().settings().getCtCredential(true);
 
          if (!cred_result)
          {
@@ -531,40 +481,8 @@ namespace ctb::app
          }
 
          auto tables = dlg.selectedTables();
-         rng::for_each(tables,
-                       [this](auto table_id)
-                       {
-                          setStatusText(constants::FMT_STATUS_TABLE_DOWNLOADING, getTableDescription(table_id));
-                       });
-
-         wxGetApp().getDatasetManager().asyncDownloadTables(
-            tables,
-            *cred_result,
-            [this](TableResult result)
-            {
-
-               // Run export on background thread
-               if (wxGetApp().settings().isAutoExportEnabled() and result.has_value()) runAutoExportsForTable(result->table_id);
-
-               // Update ui on main thread
-               CallAfter(
-                  [this, result = std::move(result)]
-                  {
-                     if (result)
-                     {
-                        auto ds = getDataset(false);
-                        if (ds and ds->getTableId() == result->table_id)
-                        {
-                           wxPostEvent(this, wxCommandEvent{ wxEVT_MENU, CMD_EDIT_REFRESH_DATA });
-                        }
-                        setStatusText(constants::FMT_STATUS_TABLE_DOWNLOADED, getTableDescription(result->table_id));
-                     }
-                     else
-                     {
-                        SetStatusText(result.error().formattedMessage());
-                     }
-                  });
-            });
+         wxGetApp().getDatasetManager().asyncDownloadTables(tables, *cred_result, &multiTableDownloadCallback);
+         setStatusText(constants::FMT_DATA_SYNC_STARTING, tables.size());
       }
       catch (...)
       {
@@ -612,12 +530,13 @@ namespace ctb::app
    void MainFrame::onMenuEditClearFiltersUpdateUI([[maybe_unused]] wxUpdateUIEvent& event)
    {
       bool enable = false;
-      if (auto dataset = getDataset(false); (dataset != nullptr) && (!dataset->multivalFilters().empty() or !dataset->propFilters().empty()))
-      
-         {
-            enable = true;
-         }
-      
+      if (auto dataset = getDataset(false);
+          (dataset != nullptr) && (!dataset->multivalFilters().empty() or !dataset->propFilters().empty()))
+
+      {
+         enable = true;
+      }
+
       event.Enable(enable);
    }
 

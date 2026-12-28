@@ -91,7 +91,6 @@ namespace ctb::app
             if (cred)
             {
                getDatasetManager().asyncDownloadTables(settings().getDefaultSyncTables(), *cred, &multiTableDownloadCallback);
-               
             }
          }
          return true;
@@ -184,6 +183,7 @@ namespace ctb::app
 
    void App::fireShutdown()
    {
+      m_main_frame = nullptr;   // prevent anyone from getting a dangling ptr by calling getMainWindow()
       m_dataset_mgr->requestShutdown();
    }
 
@@ -194,23 +194,22 @@ namespace ctb::app
       {
          // currently we have a default-constructed DatasetManager without the browser running. Check if we should
          // run the browser, also set the table/image folders.
-         DatasetMgrOptions opts{};
+         DatasetMgrOptions opts{ .label_folder = settings().getDataFolder(AppFolder::Labels),
+                                 .table_folder = settings().getDataFolder(AppFolder::Tables) };
 
-         auto config = settings().getConfig(constants::CONFIG_PATH_PREFERENCES);
-         if (!config->ReadBool(constants::CONFIG_VAL_USE_HEADLESS_BROWSER, true))
+         if (settings().isLabelDownloadEnabled())
+         {
+            opts.browser_data_dir = settings().getWebDataFolder();
+            opts.browser_path     = settings().getWebClientPath();
+         }
+         else
          {
             opts.browser_path.clear();   // this will keep browser from being loaded.
-
-            // todo: in future use preferences to store custom paths for browser and its data dir, port as well.
-            // for now the defaults are fine, will be easy to update later.
          }
          m_dataset_mgr->init(opts);
-         m_dataset_mgr->setTableFolder(settings().getDataFolder(AppFolder::Tables));
-         m_dataset_mgr->setLabelImageFolder(settings().getDataFolder(AppFolder::Labels));
 
          // initiate login verification if we have a credential.
-         CtCredentialPersist cred_store{};
-         if (auto cred = cred_store.loadCredential(constants::CELLARTRACKER_DOT_COM))
+         if (auto cred = settings().getCtCredential(false))
          {
             std::jthread{
                [this, cred = std::move(cred)] mutable -> void

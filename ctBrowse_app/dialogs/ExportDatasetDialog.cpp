@@ -27,7 +27,7 @@ namespace ctb::app
            wxDefaultSize,
            wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER
    },
-        m_export_options{ dataset ? getExportOptionsForDataset(dataset) : CtDatasetExportOptions{} },
+        m_export_options{ dataset ? wxGetApp().settings().getExportOptionsForDataset(dataset) : CtDatasetExportOptions{} },
         m_dataset_props{ dataset ? PropSet{ std::from_range, dataset->getAvailableFields() } : PropSet{} }
 
    {
@@ -131,7 +131,7 @@ namespace ctb::app
          TransferDataFromWindow(); // for the checkbox validator, we retrieve the other props manually.
 
          if (m_save_default_flag)
-            saveDefaultExportOptions(m_export_options);
+            wxGetApp().settings().saveDefaultExportOptions(m_export_options);
 
          event.Skip();
       }

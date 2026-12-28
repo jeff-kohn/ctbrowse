@@ -76,7 +76,7 @@ namespace ctb
 
       /// @brief stop accepting requests and attempt to shut down the websocket and browser connection cleanly.
       ///
-      /// Safe to call from any thread, repeated calls are safe. Shedules the shutdown sequence on the io thread
+      /// Safe to call from any thread, repeated calls are safe. Schedules the shutdown sequence on the io thread
       /// Use waitIdle() to wait for it all to finish. Stopping is permanent: start() can't be used again afterward.
       void stop();
 

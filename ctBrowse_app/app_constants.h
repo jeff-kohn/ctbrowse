@@ -86,10 +86,6 @@ namespace ctb::constants
    inline constexpr const char* CONFIG_PATH_PREFERENCES             = "/Preferences";
    inline constexpr const char* CONFIG_VAL_USE_HEADLESS_BROWSER     = "UseHeadlessBrowser";
 
-   inline constexpr const char* CONFIG_PATH_PREFERENCE_DATASYNC     = "/Preferences/DataSync";                                                                
-   inline constexpr const char* CONFIG_VAL_DEFAULT_SYNC_TABLES      = "DefaultSyncTables";
-   inline constexpr const char* CONFIG_VAL_SYNC_ON_STARTUP          = "SyncOnStartup";
-
    inline constexpr const char* CONFIG_PATH_PREFERENCES_EXPORT      = "/Preferences/Export";
    inline constexpr const char* CONFIG_VAL_PREFERENCES_AUTOEXPORT   = "EnableAutoExport";
    inline constexpr const char* FMT_CONFIG_PATH_EXPORT_COLLECTION   = "/Preferences/Export/{}";
@@ -112,7 +108,6 @@ namespace ctb::constants
    inline constexpr const char* FMT_DEFAULT_OPTIONS_SAVED_MSG       = "New default options saved for collection '{}'";
    inline constexpr const char* FMT_LBL_FILTERS_SELECTED            = "{}  ({} selected)";
    inline constexpr const char* FMT_STATUS_TABLE_DOWNLOADED         = "Successfully downloaded '{}'.";
-   inline constexpr const char* FMT_STATUS_TABLE_DOWNLOADING        = "Downloading file '{}'...";
    inline constexpr const char* FMT_TITLE_TYPED_ERROR               = "{} Error";
    inline constexpr const char* FMT_EXPORT_DATASET_TITLE            = "Export Dataset '{}'";
    inline constexpr const char* FMT_DEFAULT_BROWSER_DATA_PATH       = R"(%LOCALAPPDATA%\{}\WebView)";
@@ -226,8 +221,10 @@ namespace ctb::constants
    inline constexpr const char* FMT_ERROR_STR_WEB_CLIENT_REQUEST_REJECTED = "Web client rejected request for url '{}'";
    inline constexpr const char* FMT_ERROR_STR_INVALID_DETAIL_VIEW         = "No DetailsView factory for table id '{}'";
 
-   inline constexpr const char* FMT_TABLE_DOWNLOAD_SUCCESSFUL_TOAST       = "Successfully downloaded the following tables:\n{}";
-   inline constexpr const char* FMT_TABLE_DOWNLOAD_FAILED_TOAST           = "Failed to download the following tables:\n{}\nSee log file for more details";
+   inline constexpr const char* FMT_TABLE_DOWNLOAD_SUCCESSFUL_TOAST       = "Successfully downloaded the following tables:\n\t{}";
+   inline constexpr const char* FMT_TABLE_DOWNLOAD_FAILED_TOAST           = "Failed to download the following tables:\n\t{}\nSee log file for more details";
+   inline constexpr const char* DATA_SYNC_COMPLETE                        = "Data Sync Completed.";
+   inline constexpr const char* FMT_DATA_SYNC_STARTING                    = "Starting Data Sync for {} Tables.";
 
    // to make the linters happy, not that it actually improves maintainability.
    inline constexpr int pix_20  = 20;

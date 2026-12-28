@@ -62,6 +62,10 @@ namespace ctb::app
       /// @brief Get a popup menu with commands relevant to the selected wine
       auto getWinePopupMenu() const -> wxMenuPtr;
 
+      /// @brief return the TableId of the currently displayed connection, if any
+      /// @return TableId, or std::nullopt if no table is open.
+      auto currentCollection() const -> std::optional<TableId>;
+
    private:
       DatasetMultiView*     m_view{};           // non-owning ptr to main child window
       DatasetEventSourcePtr m_event_source{};   // for synchronizing events between views and the underlying dataset

@@ -8,7 +8,6 @@
 
 #include "dialogs/TableSyncDialog.h"
 #include "App.h"
-//#include "CtCredentialManager.h"
 #include "wx_helpers.h"
 
 #include <wx/button.h>
@@ -17,12 +16,10 @@
 #include <wx/valgen.h>
 
 #include <algorithm>
-#include <sstream>
+#include <utility>
 
 namespace ctb::app
 {
-   inline constexpr auto ENUM_DELIMETER = ';';
-
    TableSyncDialog::TableSyncDialog(wxWindow* parent)
    {
       Create(parent);
@@ -46,22 +43,13 @@ namespace ctb::app
          constexpr auto table_descriptions = TableDescriptions | vws::values;
          m_table_selection_ctrl->InsertItems(wxToArrayString(table_descriptions), 0);
 
-         // need to read some defaults from config settings.
-         auto cfg = wxGetApp().settings().getConfig(constants::CONFIG_PATH_PREFERENCE_DATASYNC);
-
-         // default-selected tables are stored as a string of enum values (e.g int values not names)
-         // delimited by ENUM_DELIMTER. The default value is the table enum value 0 (List)
-         m_table_selection_val = std::string{ cfg->Read(constants::CONFIG_VAL_DEFAULT_SYNC_TABLES, "0").wx_str() } 
-            | vws::split(ENUM_DELIMETER)                                                                                 // split by token ';'
-            // NOLINTNEXTLINE(bugprone-dangling-handle) sv points into owning_view's string, consumed before end of full-expression
-            | vws::transform([] (auto subrange) { return std::string_view(subrange.begin(), subrange.end()); })          // convert subranges to string_view's
-            | vws::transform([] (std::string_view sv) { return from_str<int>(sv); })                                     // convert string view to from_chars() result
-            | vws::filter([] (auto opt) { return opt.has_value(); })                                                     // filter out results that have no value
-            | vws::transform([](auto opt) { return opt.value(); })                                                       // retrieve actual value from remaining results
-            | rng::to<wxArrayInt>();                                                                                     // convert to array
-
-         // whether the "Sync on Startup" box should be checked.
-         m_startup_sync_val = wxGetApp().settings().isStartupSyncEnabled();
+         // load defaults from app settings. The checklist items are in TableId order (TableDescriptions is
+         // a key-sorted frozen::map), so each table's underlying enum value is also its list index.
+         const auto& settings  = wxGetApp().settings();
+         m_startup_sync_val    = settings.isStartupSyncEnabled();
+         m_table_selection_val = settings.getDefaultSyncTables()
+                               | vws::transform([] (TableId tbl) { return static_cast<int>(std::to_underlying(tbl)); })
+                               | rng::to<wxArrayInt>();
 
          TransferDataToWindow();
          return true;
@@ -100,15 +88,13 @@ namespace ctb::app
             return;
          }
 
-         // Save relevant settings to config
-         auto cfg = wxGetApp().settings().getConfig(constants::CONFIG_PATH_PREFERENCE_DATASYNC);
-         cfg->Write(wxString{ constants::CONFIG_VAL_SYNC_ON_STARTUP }, m_startup_sync_val);
+         // Save relevant settings
+         auto& settings = wxGetApp().settings();
+         settings.setStartupSyncEnabled(m_startup_sync_val);
          if (m_save_default_val)
          {
-            cfg->Write(wxString{ constants::CONFIG_VAL_DEFAULT_SYNC_TABLES },
-                       wxString{ serializeIntegrals(vws::all(m_table_selection_val)) });
+            settings.setDefaultSyncTables(selectedTables());
          }
-         cfg->Flush();
 
          EndDialog(wxID_OK);
       }

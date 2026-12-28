@@ -22,6 +22,7 @@ namespace ctb
    ///  auto credentialExists(std::string_view cred_name) -> bool
    ///  auto loadCredential(std::string_view cred_name) -> CredentialResult
    ///  auto saveCredential(CredentialWrapper& cred) -> bool
+   ///  auto deleteCredential(std::string_view cred_name) -> bool
    ///
    template<typename T>
    concept CredentialPersistPolicy = requires(T t, std::string_view sv, bool b, CredentialResult result) {
@@ -29,6 +30,7 @@ namespace ctb
       b      = t.credentialExists(sv);
       result = t.loadCredential(sv);
       b      = t.saveCredential(result.value());
+      b      = t.deleteCredential(sv);
    };
 
 
@@ -53,7 +55,7 @@ namespace ctb
          return false;
       }
 
-      auto loadCredential(std::string_view&) -> CredentialResult
+      auto loadCredential(std::string_view) -> CredentialResult
       {
          return std::unexpected{
             Error{ "Credential not loaded because persistence is disabled", Error::Category::NotSupported }
@@ -61,6 +63,11 @@ namespace ctb
       }
 
       auto saveCredential(CredentialWrapper&) -> bool
+      {
+         return false;
+      }
+
+      auto deleteCredential(std::string_view) -> bool
       {
          return false;
       }
@@ -154,15 +161,14 @@ namespace ctb
          return false;
       }
 
-      /// @brief Delete a credential from persistent storage
+      /// @brief Delete a credential from persistent storage (if supported)
       ///
-      auto deleteCredential(const std::string_view cred_name) -> int
+      /// @param cred_name - the name of the credential to delete
+      /// @return true if a credential was deleted, false if it didn't exist or couldn't be deleted
+      ///
+      auto deleteCredential(std::string_view cred_name) -> bool
       {
-         if (credentialExists(cred_name))
-         {
-            return m_persist.deleteCredential(cred_name);
-         }
-         return false;
+         return m_persist.deleteCredential(cred_name);
       }
 
    private:
