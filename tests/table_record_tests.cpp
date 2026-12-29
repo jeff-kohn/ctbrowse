@@ -80,7 +80,6 @@ namespace ctb::tests
                           { 19, "True"       }, // TastingFlawed   Boolean
                           { 25, "91-92"      }, // MyScore         Double, range
                           { 34, "90.5"       }, // CtScore         Double
-                          { 36, "not a num"  }, // TastingCtLikePercent Double, invalid
       } };
 
       auto result = table.load();
@@ -97,8 +96,40 @@ namespace ctb::tests
       CHECK(rec[Prop::TastingFlawed].asBool() == true);
       CHECK(rec[Prop::MyScore].asDouble() == 91.0);
       CHECK(rec[Prop::CtScore].asDouble() == 90.5);
-      CHECK(rec[Prop::TastingCtLikePercent].isNull());
       CHECK(rec[Prop::TastingViewCount].isNull());   // empty field
+   }
+
+
+   TEST_CASE("loadTableData parses doubles in exponent notation", "[TableRecord]")
+   {
+      // CT writes some values (e.g. ready-to-drink quantities) in scientific notation. The '-' in the exponent
+      // must not be mistaken for a score-range separator.
+      TempTable table{ "exponent", TASTING_NOTES_COL_COUNT,
+                       {
+                          { 25, "91-92"                }, // MyScore              range, first value
+                          { 34, "1.5e3"                }, // CtScore              lowercase, positive exponent
+                          { 36, "7.77900552486188E-02" }, // TastingCtLikePercent uppercase, negative exponent
+      } };
+
+      auto result = table.load();
+      REQUIRE(result.has_value());
+      REQUIRE(result->size() == 1);
+
+      const auto& rec = result->front();
+      CHECK(rec[Prop::MyScore].asDouble() == 91.0);
+      CHECK(rec[Prop::CtScore].asDouble() == 1500.0);
+      CHECK(rec[Prop::TastingCtLikePercent].asDouble() == 7.77900552486188E-02);   // from_chars rounds correctly
+   }
+
+
+   TEST_CASE("loadTableData nulls invalid doubles", "[TableRecord]")
+   {
+      TempTable table{ "bad_double", TASTING_NOTES_COL_COUNT, { { 36, "not a num" } } };
+
+      auto result = table.load();
+      REQUIRE(result.has_value());
+      REQUIRE(result->size() == 1);
+      CHECK(result->front()[Prop::TastingCtLikePercent].isNull());
    }
 
 

@@ -214,12 +214,10 @@ namespace ctb::detail
             case PropType::UInt64: return PropertyVal::template parse<uint64_t>(fld_val);
 
             case PropType::Double:
-               {
-                  // If score is a range (e.g. 91-92) we take the first value, matching what CT displays. If there's
-                  // no dash, dash_pos == npos and substr() returns the whole string.
-                  auto dash_pos = fld_val.find('-');
-                  return PropertyVal::template parse<double>(fld_val.substr(0, dash_pos));
-               }
+               // from_chars (via from_str) parses the longest valid number and stops at the first character that can't
+               // continue it. For a score range like "91-92" that's the dash, so we get the first value (matching what CT
+               // displays). Exponent notation like "7.779E-02" parses in full, since the '-' is part of the number.
+               return PropertyVal::template parse<double>(fld_val);
             case PropType::Date:
                {
                   auto result = parseDate(fld_val, constants::FMT_PARSE_DATE_SHORT);
