@@ -119,8 +119,8 @@ namespace ctb
       /// PropertyMap values from the CSV file are already set, this impl just provides
       /// any calculated property values or does fixup for any parsed values that need it.
       ///
-      /// @param rec - a map containing a property value for each field the table supports
-      static void onRecordParse(PropertyMap& rec)
+      /// @param rec - mutable view of the record's properties. Only properties in Schema may be modified.
+      static void onRecordParse(CtMutableRecordView& rec)
       {
          using enum Prop;
 

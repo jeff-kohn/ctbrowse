@@ -21,6 +21,9 @@ target_sources(ctb_test
       "asio_bridge_tests.cpp"
       "table_record_tests.cpp"
       "date_parse_tests.cpp"
+      "dataset_tests.cpp"
+      "alloc_counter.cpp"
+      "alloc_counter.h"
 )
 
 # tests may exercise ctBrowse_lib's internal (non-public) headers, e.g. "async/IoManager.h"

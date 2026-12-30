@@ -166,7 +166,11 @@ namespace ctb
 
    /// @brief Type alias for a CtProp-based record in a CellarTracker data table
    template <RecordTraitsType RecordTraits>
-   using CtTableRecord = detail::TableRecord<RecordTraits, CtPropertyMap>;
+   using CtTableRecord = detail::TableRecord<RecordTraits>;
+
+
+   /// @brief Type alias for the mutable record view passed to a traits class's onRecordParse()
+   using CtMutableRecordView = detail::MutableRecordView<CtProp, CtPropertyVal>;
 
 
    /// @brief Type alias for a CtProp-based ListColumn in a CellarTracker data table

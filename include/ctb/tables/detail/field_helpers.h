@@ -7,18 +7,20 @@
 namespace ctb::detail
 {
 
-   /// @brief Retrieve a property from a record's property map.
-   /// @return const reference to the requested property, or a null property if requested property is not found.
-   inline auto getValueOrNull(const CtPropertyMap& rec, CtProp prop_id) -> const CtPropertyVal&
-   {
-      auto it = rec.find(prop_id);
-      if (it == rec.end()) return ct_null_prop;   // null is better option than throwing
+   /// @brief Concept for the record types the helpers in this file accept (TableRecord, or the MutableView passed to onRecordParse)
+   template<typename T>
+   concept CtRecordType = PropertyLookupType<T, CtProp, CtPropertyVal>;
 
-      return it->second;
+
+   /// @brief Retrieve a property from a record.
+   /// @return const reference to the requested property, or a null property if requested property is not found.
+   inline auto getValueOrNull(const CtRecordType auto& rec, CtProp prop_id) -> const CtPropertyVal&
+   {
+      return rec[prop_id];   // records return a null value for properties they don't have
    }
 
    /// @brief Get the wine and vintage together as a combine string.
-   inline auto getWineAndVintage(const CtPropertyMap& rec) -> CtPropertyVal
+   inline auto getWineAndVintage(const CtRecordType auto& rec) -> CtPropertyVal
    {
       auto vintage   = getValueOrNull(rec, CtProp::Vintage ).asString();
       auto wine_name = getValueOrNull(rec, CtProp::WineName).asStringView();
@@ -27,7 +29,7 @@ namespace ctb::detail
 
    /// @brief Get formatted display of drinkable inventory (purchased - consumed + pending)
    /// @return string in the form of "Total-Drunk=Remaining", "Total", or "(Pending)"
-   inline auto getRtdInventory(const CtPropertyMap& rec) -> CtPropertyVal
+   inline auto getRtdInventory(const CtRecordType auto& rec) -> CtPropertyVal
    {
       auto purchased = getValueOrNull(rec, CtProp::QtyPurchased).asUInt16().value_or(0);
       auto consumed  = getValueOrNull(rec, CtProp::QtyConsumed ).asUInt16().value_or(0);
@@ -58,7 +60,7 @@ namespace ctb::detail
 
    /// @brief  Get total quantity as formatted string
    /// @return string in format  "1" (in-stock only), "1+(1)" (in-stock + pending) or "(1)" (pending only)
-   inline auto calcQtyTotalDisplay(const CtPropertyMap& rec) -> CtPropertyVal
+   inline auto calcQtyTotalDisplay(const CtRecordType auto& rec) -> CtPropertyVal
    {
       auto qty     = getValueOrNull(rec, CtProp::QtyOnHand ).asUInt16().value_or(0U);
       auto pending = getValueOrNull(rec, CtProp::QtyPending).asUInt16().value_or(0U);

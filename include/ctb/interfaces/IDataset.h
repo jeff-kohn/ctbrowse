@@ -187,8 +187,7 @@ namespace ctb
       /// This can be used to get filter values for match-filters. The supplied custom_filter will be used to limit
       /// values to only those from records that match the filter. Any active dataset filters applied to the dataset
       /// will be ignored, ONLY custom_filter will be used to limit values returned.
-      [[nodiscard]] virtual auto getDistinctValues(CtProp prop_id, std::function<bool(const PropertyMap&)> custom_filter) const
-         -> PropertyValueSet = 0;
+      [[nodiscard]] virtual auto getDistinctValues(CtProp prop_id, const MultiValueFilterMgr& custom_filter) const -> PropertyValueSet = 0;
 
       /// @brief returns the number of records in the underlying dataset
       ///

@@ -60,10 +60,23 @@ namespace ctb
       };
 
 
+   /// @brief Concept for a record-like object that can look up property values by property identifier.
+   ///
+   /// Filters and sorters use this so they can work with any table's record type. A property the record doesn't
+   /// have must return a reference to a null value, and hasProperty() must return false for it.
+   template<typename T, typename PropT, typename PropertyValT>
+   concept PropertyLookupType = requires(const T& rec, PropT prop_id) {
+      { rec[prop_id] } -> std::same_as<const PropertyValT&>;
+      { rec.hasProperty(prop_id) } -> std::same_as<bool>;
+   };
+
+
    /// @brief Concept for a traits type defining the schema for a TableRecordType instantiation
    ///
+   /// The traits type must also provide a static onRecordParse(auto& rec) function template, which TableRecord calls
+   /// after parsing a row to fix up values and set calculated properties.
    template<typename T>
-   concept RecordTraitsType = requires(T::Prop pid, T::PropertyMap props) {
+   concept RecordTraitsType = PropertyValueType<typename T::PropertyVal> and requires(T::Prop pid) {
       { T::Schema.find(pid)->second } -> std::same_as<const typename T::FieldSchema&>;
       { T::DefaultListColumns[0] } -> std::same_as<const typename T::ListColumn&>;
       { T::AvailableSorts[0] } -> std::same_as<const typename T::TableSort&>;
@@ -72,20 +85,18 @@ namespace ctb
       { T::hasProperty(pid) } -> std::same_as<bool>;
 
       T::getTableId();
-      T::onRecordParse(props);
    };
 
 
    /// @brief Concept for a record object representing a row in a CT table (CSV file)
    ///
    template<typename T>
-   concept TableRecordType = requires(T t, T::Prop pid, T::PropertyVal prop, T::RowType row, std::string_view sv) {
-      t.parseRow(row);
-      t.hasProperty(pid);
-      t.getProperty(T::Prop::iWineId);
-      prop = t[pid];
-      t.getProperties();
-   };
+   concept TableRecordType =
+      PropertyLookupType<T, typename T::Prop, typename T::PropertyVal> and requires(T t, T::Prop pid, T::PropertyVal prop, T::RowType row) {
+         t.parseRow(row);
+         t.getProperty(T::Prop::iWineId);
+         prop = t[pid];
+      };
 
 
    template<typename T>

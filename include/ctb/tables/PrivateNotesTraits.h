@@ -117,13 +117,11 @@ namespace ctb
       /// PropertyMap from the CSV file are already set, this impl just provides
       /// any calculated property values or does fixup for any parsed values that need it.
       /// 
-      /// @param rec - map containing a PropertyValue for each PropID enum value.
-      static void onRecordParse(PropertyMap& rec)
+      /// @param rec - mutable view of the record's properties. Only properties in Schema may be modified.
+      static void onRecordParse(CtMutableRecordView& rec)
       {
          using enum Prop;
 
-         validateYear(rec[BeginConsume]);
-         validateYear(rec[EndConsume]);
          validateYear(rec[Vintage]);
 
          rec[WineAndVintage] = getWineAndVintage(rec);

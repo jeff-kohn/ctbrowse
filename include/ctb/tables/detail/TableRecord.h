@@ -13,43 +13,111 @@
 #include "ctb/utility.h"
 #include "ctb/utility_chrono.h"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
+#include <cstdint>
 #include <external/csv.hpp>
+#include <span>
+#include <utility>
 
 
 namespace ctb::detail
 {
+   /// @brief type of the entries in a record's slot table, which map property identifiers to value slots.
+   using PropertySlot = uint8_t;
+
+   /// @brief slot table value for properties that aren't part of a table
+   inline constexpr PropertySlot NO_PROPERTY_SLOT = 0xFF;
 
 
-   /// @brief base class providing common functionality for our table record objects
+   /// @brief Mutable view of a record's property values, passed to a traits class's onRecordParse() so it can fix up
+   ///        parsed values and set calculated properties.
    ///
-   /// this class provides support for parsing CSV records into C++ objects. The derived class
-   /// must meet the requirements of the RecordTraitsType concept.
+   /// This type doesn't depend on the traits class, so the traits class can name it in a regular (non-template) function.
+   /// Only properties in the table's Schema can be accessed through the non-const operator[]. Accessing any other property
+   /// is a bug in the traits class: it asserts in debug builds, and the write is discarded in release builds.
+   template<EnumType PropT, PropertyValueType PropertyValT>
+   class MutableRecordView
+   {
+   public:
+      using Prop        = PropT;
+      using PropertyVal = PropertyValT;
+
+      /// @param slots - the record type's slot table, indexed by Prop value
+      /// @param values - the record's property values, indexed by slot
+      MutableRecordView(std::span<const PropertySlot> slots, std::span<PropertyVal> values) noexcept : m_slots{ slots }, m_values{ values }
+      {}
+
+      /// @brief returns a reference to the property value, which must be in the table's Schema
+      auto operator[](Prop prop_id) noexcept -> PropertyVal&
+      {
+         const auto slot = slotOf(prop_id);
+         if (slot == NO_PROPERTY_SLOT)
+         {
+            assert(false and "property is not in this table's Schema, this is a bug in the traits class.");
+            m_discard.setNull();
+            return m_discard;
+         }
+         return m_values[slot];
+      }
+
+      /// @brief returns a const reference to the property value, or a null value if it's not part of this table
+      auto operator[](Prop prop_id) const noexcept -> const PropertyVal&
+      {
+         static constexpr auto null_prop = PropertyVal{};
+
+         const auto slot = slotOf(prop_id);
+         return slot == NO_PROPERTY_SLOT ? null_prop : m_values[slot];
+      }
+
+      /// @brief returns true if the property is part of this table, false otherwise
+      auto hasProperty(Prop prop_id) const noexcept -> bool
+      {
+         return slotOf(prop_id) != NO_PROPERTY_SLOT;
+      }
+
+   private:
+      std::span<const PropertySlot> m_slots;
+      std::span<PropertyVal>        m_values;
+      PropertyVal                   m_discard{};
+
+      auto slotOf(Prop prop_id) const noexcept -> PropertySlot
+      {
+         const auto idx = static_cast<size_t>(std::to_underlying(prop_id));
+         return idx < m_slots.size() ? m_slots[idx] : NO_PROPERTY_SLOT;
+      }
+   };
+
+
+   /// @brief class representing one record (row) of a table, parsed from CSV.
    ///
-   /// it may seem a little odd to use a template param and deducing this for CRTP, but the
-   /// template param gives us access to types from the derived class from outside function
-   /// bodies (e.g. member variables).
+   /// Property values are stored in a fixed-size array with one slot per property in Traits::Schema, rather than a
+   /// map. A compile-time lookup table (SLOTS), shared by all records of this type, maps each Prop enum value to its slot,
+   /// or to NO_PROPERTY_SLOT if the property isn't part of this table. So a property lookup is two array indexes, and properties
+   /// this table doesn't have return a null value, same as a map lookup that isn't found.
    ///
-   template<RecordTraitsType RecordTraitsT, PropertyMapType PropertyMapT>
+   /// RecordTraitsT must meet the requirements of the RecordTraitsType concept, and provide a static
+   /// onRecordParse(MutableRecordView<Prop, PropertyVal>&) function that will be called after a CSV row is parsed.
+   ///
+   template<RecordTraitsType RecordTraitsT>
    class TableRecord
    {
    public:
       using Traits      = RecordTraitsT;
       using Prop        = Traits::Prop;
       using PropType    = detail::PropType;
-      using PropertyMap = PropertyMapT;
-      using PropertyVal = PropertyMap::mapped_type;
+      using PropertyVal = Traits::PropertyVal;
       using RowType     = csv::CSVRowView;
+
+      /// @brief mutable view of a record that's passed to Traits::onRecordParse()
+      using MutableView = MutableRecordView<Prop, PropertyVal>;
 
       /// @brief Construct a TableRecord from a RowType
       explicit TableRecord(const RowType& row)
       {
          parseRow(row);
       }
-
-      /// @brief Construct a TableRecord from a PropertyMap.
-      explicit TableRecord(PropertyMap props) : m_props{ std::move(props) }
-      {}
 
       TableRecord()                              = default;
       TableRecord(const TableRecord&)            = default;
@@ -58,7 +126,7 @@ namespace ctb::detail
       TableRecord& operator=(const TableRecord&) = delete;
       ~TableRecord()                             = default;
 
-      /// @brief parse a CSV row into TableProperties for each property in m_props
+      /// @brief parse a CSV row into property values for each property in Traits::Schema
       ///
       void parseRow(const RowType& row)
       {
@@ -72,6 +140,7 @@ namespace ctb::detail
 
          for (auto& fld_schema : csv_cols)
          {
+            auto& value = m_values[slotOf(fld_schema.prop_id)];   // NOLINT [cppcoreguidelines-pro-bounds-constant-array-index] in Schema
             try
             {
                auto col_idx = fld_schema.csv_col.value();   // NOLINT [bugprone-unchecked-optional-access] we checked above with filter.
@@ -79,29 +148,30 @@ namespace ctb::detail
                // CSVRowView::operator[] is unchecked, so guard against a schema column that's missing from the file.
                if (col_idx >= row.size())
                {
-                  m_props[fld_schema.prop_id].setNull();
+                  value.setNull();
                   continue;
                }
-               m_props[fld_schema.prop_id] = fieldToProperty(row[col_idx], fld_schema.prop_type);
+               value = fieldToProperty(row[col_idx], fld_schema.prop_type);
             }
             catch (...)
             {
-               m_props[fld_schema.prop_id].setNull();
+               value.setNull();
                SPDLOG_DEBUG("TableRecord::Parse() encountered error parsing field {}. {}", enum_to_string(fld_schema.prop_id),
                             packageError().formattedMessage());
             }
          }
 
          // give the traits class a chance to provide any missing values (calculated values not in the CSV)
-         Traits::onRecordParse(m_props);
+         MutableView view{ SLOTS, m_values };
+         Traits::onRecordParse(view);
       }
 
-      /// @brief Indicates whether the requested property is available in this record
+      /// @brief Indicates whether the requested property is part of this record's table
       /// @return true if the property exists, false if not
       ///
-      auto hasProperty(Prop prop_id) const -> bool
+      static constexpr auto hasProperty(Prop prop_id) noexcept -> bool
       {
-         return m_props.contains(prop_id);
+         return slotOf(prop_id) != NO_PROPERTY_SLOT;
       }
 
       /// @brief Get the property value corresponding to the property identifier
@@ -111,12 +181,14 @@ namespace ctb::detail
       ///
       /// @return the requested property value if found, or a null property value if not
       ///
-      auto getProperty(Prop prop_id) const -> const PropertyVal&
+      auto getProperty(Prop prop_id) const noexcept -> const PropertyVal&
       {
          static constexpr auto null_prop = PropertyVal{};
 
-         auto it = m_props.find(prop_id);
-         return it == m_props.end() ? null_prop : it->second;
+         const auto slot = slotOf(prop_id);
+         if (slot == NO_PROPERTY_SLOT) return null_prop;
+
+         return m_values[slot];   // NOLINT [cppcoreguidelines-pro-bounds-constant-array-index] valid slot
       }
 
       /// @brief Get the property value corresponding to the property identifier
@@ -126,21 +198,50 @@ namespace ctb::detail
       ///
       /// @return the requested property value if found, or a null property value if not
       ///
-      auto operator[](Prop prop_id) const -> const PropertyVal&
+      auto operator[](Prop prop_id) const noexcept -> const PropertyVal&
       {
          return getProperty(prop_id);
       }
 
-      /// @brief  Gets a reference to the map of all properties for this record.
-      ///
-      auto getProperties() const -> const PropertyMap&
-      {
-         return m_props;
-      }
-
 
    private:
-      PropertyMap m_props{ Traits::Schema.size() };
+      using Slot = PropertySlot;
+
+      static_assert(Traits::Schema.size() < NO_PROPERTY_SLOT, "Schema has too many properties for the slot table");
+
+      /// @brief size of the SLOTS table, which only needs to cover Prop values up to the largest one in the Schema
+      static constexpr size_t SLOT_TABLE_SIZE = []
+      {
+         size_t max_prop{};
+         for (const auto& entry : Traits::Schema)
+         {
+            max_prop = std::max(max_prop, static_cast<size_t>(std::to_underlying(entry.first)));
+         }
+         return max_prop + 1;
+      }();
+
+      /// @brief maps each Prop enum value (as an index) to its slot in m_values, or NO_PROPERTY_SLOT if it's not in this table
+      static constexpr auto SLOTS = []
+      {
+         std::array<Slot, SLOT_TABLE_SIZE> slots{};
+         rng::fill(slots, NO_PROPERTY_SLOT);
+
+         Slot slot{};
+         for (const auto& entry : Traits::Schema)
+         {
+            slots[std::to_underlying(entry.first)] = slot++;   // NOLINT [cppcoreguidelines-pro-bounds-constant-array-index] sized to fit
+         }
+         return slots;
+      }();
+
+      /// @brief returns the slot in m_values for the specified property, or NO_PROPERTY_SLOT if this table doesn't have it.
+      static constexpr auto slotOf(Prop prop_id) noexcept -> Slot
+      {
+         const auto idx = static_cast<size_t>(std::to_underlying(prop_id));
+         return idx < SLOTS.size() ? SLOTS[idx] : NO_PROPERTY_SLOT;   // NOLINT [cppcoreguidelines-pro-bounds-constant-array-index] checked
+      }
+
+      std::array<PropertyVal, Traits::Schema.size()> m_values{};
 
       // @brief converts a CSVField into a PropertyValue
       PropertyVal fieldToProperty(csv::CSVField& fld, PropType prop_type)

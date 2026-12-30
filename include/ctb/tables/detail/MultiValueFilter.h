@@ -44,14 +44,15 @@ namespace ctb::detail
       bool enabled{ true };
 
       /// @brief returns true if the specified record is a match or we have no match values to check.
-      auto operator()(const PropertyMap& rec) const noexcept -> bool
+      ///
+      /// A record that doesn't have the filter's property never matches.
+      template<PropertyLookupType<Prop, PropertyVal> RecordT>
+      auto operator()(const RecordT& rec) const noexcept -> bool
       {
          if (match_values.empty() or !enabled) return true;
+         if (!rec.hasProperty(prop_id)) return false;
 
-         auto it = rec.find(prop_id);
-         if (it == rec.end()) return false;
-
-         return match_values.find(it->second) != match_values.end();
+         return match_values.contains(rec[prop_id]);
       }
    };
 

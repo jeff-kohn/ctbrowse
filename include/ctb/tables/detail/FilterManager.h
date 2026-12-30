@@ -150,8 +150,9 @@ namespace ctb::detail
          return vws::all(m_filters);
       }
 
-      /// @brief returns true if the record is a match 
-      auto operator()(const PropertyMap& rec) const -> bool
+      /// @brief returns true if the record is a match for all filters
+      template<PropertyLookupType<Prop, PropertyVal> RecordT>
+      auto operator()(const RecordT& rec) const -> bool
       {
 		   return rng::all_of(vws::values(m_filters), [&rec](const auto& filter) { return filter(rec); });
       }

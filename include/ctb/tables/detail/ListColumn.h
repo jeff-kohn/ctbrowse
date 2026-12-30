@@ -10,6 +10,9 @@
 #include "ctb/ctb.h"
 #include "ctb/tables/detail/PropertyValue.h"
 
+#include <algorithm>
+#include <array>
+#include <cassert>
 #include <string>
 #include <string_view>
 
@@ -115,7 +118,7 @@ namespace ctb::detail
          switch (format)
          {
             case Format::Decimal:
-               result = prop_value.asString(ctb::format("{{:.{}f}}", decimal_places));
+               result = prop_value.asString(decimalFormat());
                break;
 
             case Format::Currency:  
@@ -131,6 +134,32 @@ namespace ctb::detail
                result = prop_value.asString();
          }
          return result;
+      }
+
+      /// @brief Holds the "{:.Nf}" format string for Decimal columns, built on the stack (this is called for every list cell)
+      struct DecimalFormat
+      {
+         static constexpr std::string_view TEMPLATE{ "{:.0f}" };
+         static constexpr size_t           DIGIT_POS = TEMPLATE.find('0');
+
+         std::array<char, TEMPLATE.size()> chars{};
+
+         operator std::string_view() const noexcept   // NOLINT [google-explicit-constructor] used as a format string
+         {
+            return { chars.data(), chars.size() };
+         }
+      };
+
+      /// @brief returns the format string used to display Decimal columns with decimal_places digits (max 9)
+      auto decimalFormat() const noexcept -> DecimalFormat
+      {
+         constexpr uint16_t MAX_DECIMAL_PLACES = 9;
+         assert(decimal_places <= MAX_DECIMAL_PLACES and "decimal_places is limited to a single digit");
+
+         DecimalFormat fmt{};
+         rng::copy(DecimalFormat::TEMPLATE, fmt.chars.begin());
+         fmt.chars[DecimalFormat::DIGIT_POS] = static_cast<char>('0' + std::min(decimal_places, MAX_DECIMAL_PLACES));
+         return fmt;
       }
 
       ListColumn() = default;

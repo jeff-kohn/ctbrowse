@@ -69,21 +69,20 @@ namespace ctb::detail
       /// @brief When enabled==false, operator() will always return true
       bool enabled{ true };
 
-      /// @brief Check if the table record this filter
-      auto operator()(const PropertyMap& rec) const -> bool
+      /// @brief Check if the table record matches this filter
+      ///
+      /// The record matches if any of the filter's properties matches the predicate. Properties that the record doesn't
+      /// have never match.
+      template<PropertyLookupType<Prop, PropertyVal> RecordT>
+      auto operator()(const RecordT& rec) const -> bool
       {
          if (!enabled) return true;
 
-         auto matcher = [&rec, this](Prop prop_id) -> bool
-         {
-            if (auto it = rec.find(prop_id); it != rec.end())
-            {
-               return compare_pred(it->second, compare_val);
-            }
-            return false;
-         };
-
-         return rng::find_if(prop_ids, matcher) != prop_ids.end();
+         return rng::any_of(prop_ids,
+                            [&rec, this](Prop prop_id) -> bool
+                            {
+                               return rec.hasProperty(prop_id) and compare_pred(rec[prop_id], compare_val);
+                            });
       }
 
       /// @brief Equality comparison operator

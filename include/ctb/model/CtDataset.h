@@ -13,8 +13,11 @@
 #include "ctb/tables/detail/PropertyFilter.h"
 #include "ctb/tables/detail/SubStringFilter.h"
 
-#include <map>
+#include <algorithm>
+#include <cstdint>
+#include <numeric>
 #include <optional>
+#include <vector>
 
 namespace ctb
 {
@@ -101,7 +104,7 @@ namespace ctb
       auto getDataSummary() const -> std::string override
       {
          std::string result{ constants::SUMMARY_EMPTY };
-         if (m_current_view->empty())
+         if (m_view_rows.empty())
          {
             return result;
          }
@@ -327,8 +330,7 @@ namespace ctb
       {
          assert(rowCount() > row_index and "This is a logic bug, invalid index should never happen here.");
 
-         const auto& record = m_current_view->at(row_index);
-         return record[prop_id];
+         return m_data[m_view_rows.at(row_index)][prop_id];
       }
 
       /// @brief Retrieve a property for from the current row in the dataset
@@ -347,8 +349,7 @@ namespace ctb
       {
          assert(rowCount() > m_current_row and "This is a logic bug, m_current_row should never be invalid.");
 
-         const auto& record = (*m_current_view)[m_current_row];
-         return record[prop_id];
+         return m_data[m_view_rows[m_current_row]][prop_id];
       }
 
       /// @brief Get a list of all distinct values from the table for the specified property.
@@ -357,9 +358,18 @@ namespace ctb
       [[nodiscard]] auto getDistinctValues(CtProp prop_id, bool use_current_filters) const -> PropertyValueSet override
       {
          PropertyValueSet values{};
-         if (hasProperty(prop_id))
+         if (!hasProperty(prop_id)) return values;
+
+         if (use_current_filters)
          {
-            for (const Record& rec : use_current_filters ? *m_current_view : m_data)
+            for (auto row_idx : m_view_rows)
+            {
+               values.emplace(m_data[row_idx][prop_id]);
+            }
+         }
+         else
+         {
+            for (const Record& rec : m_data)
             {
                values.emplace(rec[prop_id]);
             }
@@ -371,25 +381,17 @@ namespace ctb
       ///
       /// This can be used to get filter values for match-filters. The supplied custom_filter will be used to limit
       /// values to only those from records that match the filter.
-      [[nodiscard]] auto getDistinctValues(CtProp prop_id, std::function<bool(const PropertyMap&)> custom_filter) const
-         -> PropertyValueSet override
+      [[nodiscard]] auto getDistinctValues(CtProp prop_id, const MultiValueFilterMgr& custom_filter) const -> PropertyValueSet override
       {
-         auto extractor = [prop_id](const PropertyMap& map)
+         PropertyValueSet values{};
+         for (const Record& rec : m_data)
          {
-            PropertyVal result{};
-
-            auto it = map.find(prop_id);
-            if (it != map.end())
+            if (custom_filter(rec))
             {
-               result = it->second;
+               values.emplace(rec[prop_id]);
             }
-               return result;
-            };
-
-         return vws::all(m_data) | vws::transform([](auto&& rec) { return rec.getProperties(); }) 
-                                 | vws::filter(custom_filter)
-                                 | vws::transform(extractor)
-                                 | rng::to<PropertyValueSet>();
+         }
+         return values;
       }
 
       /// @brief returns the number of records in the underlying dataset
@@ -398,7 +400,7 @@ namespace ctb
       /// rows, use unfilteredRowCount()
       auto rowCount() const noexcept -> uint32_t override
       {
-         return static_cast<uint32_t>(m_current_view->size());
+         return static_cast<uint32_t>(m_view_rows.size());
       }
 
       /// @brief returns to total number of records in the underlying dataset, ignoring current filters
@@ -438,7 +440,7 @@ namespace ctb
       /// @return true if successful, false if row_index was invalid.
       auto moveToRow(uint32_t row_index) noexcept -> bool override
       {
-         if (row_index <= rowCount())
+         if (row_index < rowCount())
          {
             m_current_row = row_index;
             return true;
@@ -454,10 +456,10 @@ namespace ctb
       /// @return true if successful, false if row position was unchanged.
       auto advanceRow(int32_t increment) noexcept -> bool override
       {
-         auto new_pos = m_current_row + increment;
-         if (new_pos >= 0 and new_pos < rowCount())
+         const auto new_pos = static_cast<int64_t>(m_current_row) + increment;
+         if (new_pos >= 0 and new_pos < static_cast<int64_t>(rowCount()))
          {
-            m_current_row = new_pos;
+            m_current_row = static_cast<uint32_t>(new_pos);
             return true;
          }
          return false;
@@ -492,11 +494,17 @@ namespace ctb
    private:
       using ListColumns          = std::vector<ListColumn>;
       using MaybeSubStringFilter = std::optional<SubStringFilter>;
+      using RowIndex             = uint32_t;
+      using RowIndexes           = std::vector<RowIndex>;
 
-      bool      m_frozen{ false };   // If true, data will not requery when filter/sort options are changed, until unfreezeData() is called.
-      DataTable m_data{};            // the underlying data records for this table.
-      DataTable m_filtered_data{};   // we need a copy for the filtered data, so we can bind our views to it
-      DataTable*           m_current_view{};   // may point to m_data or m_filtered_data depending if filter is active or not
+      // Records in m_data are never copied or reordered after construction. Sorting and filtering only rearrange
+      // the row indexes in m_sorted_rows/m_view_rows, which index into m_data.
+
+      // If true, data will not requery when filter/sort options are changed, until unfreezeData() is called.
+      bool                 m_frozen{ false };
+      DataTable            m_data{};           // the underlying data records for this table, in file order.
+      RowIndexes           m_sorted_rows{};    // index of every row in m_data, ordered by m_current_sort
+      RowIndexes           m_view_rows{};      // subset of m_sorted_rows matching all active filters. These are the navigable rows.
       ListColumns          m_list_columns{};   // columns that will be displayed in the dataset list-view
       MultiValueFilterMgr  m_mval_filters{};   // active multi-match filters
       PropertyFilterMgr    m_prop_filters{};   // active property filters
@@ -508,7 +516,6 @@ namespace ctb
       // private construction, use static factory method create();
       explicit CtDataset(DataTable&& data)
          : m_data{ std::move(data) },
-           m_current_view{ &m_data },
            m_list_columns{ std::from_range, Traits::DefaultListColumns },
            m_collection_name{ getTableDescription(getTableId()) },
            m_current_sort{ availableSorts()[0] }
@@ -526,49 +533,67 @@ namespace ctb
             });
       }
 
-      auto isDataFiltered() const -> bool
-      {
-         return m_current_view == &m_filtered_data;
-      }
-
+      /// @brief rebuild m_view_rows from m_sorted_rows, applying all active filters (including substring filter)
       void applyFilters()
       {
          if (m_frozen) return;
 
-         if (m_mval_filters.empty() and m_prop_filters.empty())
-         {
-            m_current_view = &m_data;
-         }
-         else
-         {
-            // filters work with property maps, not records (since tables themselves are type-erased),
-            // so we have to transform back/forth to apply the filters, which is fortunately pretty inexpensive
-            // since we're copying records into m_filtered_data anyways. Since our filter mgrs can be fairly
-            // expensive to copy, use std::ref
-            m_filtered_data = vws::all(m_data)
-                            | vws::transform(
-                                 [](auto&& rec)
-                                 {
-                                    return rec.getProperties();
-                                 })
-                            | vws::filter(std::ref(m_mval_filters))
-                            | vws::filter(std::ref(m_prop_filters))
-                            | vws::transform(
-                                 [](auto&& map)
-                                 {
-                                    return Record{ map };
-                                 })   // back to record
-                            | rng::to<std::vector>();
-            m_current_view  = &m_filtered_data;
-         }
+         applyPropertyFilters();
 
+         // re-apply the substring filter on top of the property filters. If it no longer matches anything
+         // it gets dropped, same as when a new search has no matches.
          if (m_substring_filter)
          {
-            applySubStringFilter(*m_substring_filter);
+            auto matches = getSubStringMatches(*m_substring_filter);
+            if (matches.empty())
+            {
+               m_substring_filter.reset();
+            }
+            else
+            {
+               m_view_rows.swap(matches);
+            }
+         }
+         m_current_row = 0;
+      }
+
+      /// @brief rebuild m_view_rows from m_sorted_rows using the multi-value and property filters (not the substring filter)
+      void applyPropertyFilters()
+      {
+         if (m_mval_filters.empty() and m_prop_filters.empty())
+         {
+            m_view_rows = m_sorted_rows;
+            return;
+         }
+
+         m_view_rows.clear();
+         m_view_rows.reserve(m_sorted_rows.size());
+         for (auto row_idx : m_sorted_rows)
+         {
+            const auto& rec = m_data[row_idx];
+            if (m_mval_filters(rec) and m_prop_filters(rec))
+            {
+               m_view_rows.push_back(row_idx);
+            }
          }
       }
 
-      bool applySubStringFilter(SubStringFilter search_filter)
+      /// @brief returns the subset of m_view_rows that match the substring filter
+      [[nodiscard]] auto getSubStringMatches(const SubStringFilter& search_filter) const -> RowIndexes
+      {
+         RowIndexes matches{};
+         matches.reserve(m_view_rows.size());
+         for (auto row_idx : m_view_rows)
+         {
+            if (search_filter(m_data[row_idx]))
+            {
+               matches.push_back(row_idx);
+            }
+         }
+         return matches;
+      }
+
+      auto applySubStringFilter(SubStringFilter search_filter) -> bool
       {
          // clear any existing substring filter first, since we can only have one at a time. The
          // new filter will be applied if there are any matches. If no matches, substring filter
@@ -576,38 +601,36 @@ namespace ctb
          // in the toolbar, which would be confusing).
          if (m_substring_filter.has_value())
          {
-            m_substring_filter = {};
-            applyFilters();
+            m_substring_filter.reset();
+            applyPropertyFilters();
+            m_current_row = 0;
          }
-         auto filtered = vws::all(*m_current_view)
-                       | vws::filter(search_filter)
-                       | vws::transform(
-                            [](auto&& rec)
-                            {
-                               return static_cast<const Record&>(rec);
-                            })
-                       | rng::to<std::vector>();
-         if (filtered.empty()) return false;
 
-         m_substring_filter = search_filter;
-         m_filtered_data.swap(filtered);
-         m_current_view = &m_filtered_data;
-         m_current_row  = 0;
+         auto matches = getSubStringMatches(search_filter);
+         if (matches.empty()) return false;
+
+         m_substring_filter = std::move(search_filter);
+         m_view_rows.swap(matches);
+         m_current_row = 0;
          return true;
       }
 
       void sortData()
       {
-         // the fact that our TableSorter class deals with PropertyMaps is a problem, because we actually need to
-         // sort a vector<Record>. But that would make a table-neutral CtTableSort impossible. So we have to use an
-         // adapter to allow us to use the sorter object.
-         auto sort_adapter = [this](const Record& rec1, const Record& rec2) -> bool
-         {
-            return m_current_sort(rec1.getProperties(), rec2.getProperties());
-         };
+         if (m_frozen) return;   // unfreezeData() will call us again
 
-         // sort the data table, then re-apply any filters to the view. Otherwise we'd have to sort twice
-         rng::sort(m_data, sort_adapter);
+         // Always sort starting from file order with a stable sort, so rows that compare equal keep a consistent
+         // order no matter which sorts were applied previously.
+         m_sorted_rows.resize(m_data.size());
+         rng::iota(m_sorted_rows, RowIndex{ 0 });
+
+         rng::stable_sort(m_sorted_rows,
+                          [this](RowIndex row1, RowIndex row2) -> bool
+                          {
+                             return m_current_sort(m_data[row1], m_data[row2]);
+                          });
+
+         // re-apply any filters so the view reflects the new sort order.
          applyFilters();
       }
 
@@ -639,10 +662,10 @@ namespace ctb
 
       [[nodiscard]] auto getSeriesFiltered(CtProp prop_id) const
       {
-         return vws::transform(*m_current_view,
-                               [prop_id](const Record& row) -> const CtPropertyVal&
+         return vws::transform(m_view_rows,
+                               [this, prop_id](RowIndex row_idx) -> const CtPropertyVal&
                                {
-                                  return row[prop_id];
+                                  return m_data[row_idx][prop_id];
                                });
       }
 

@@ -39,17 +39,28 @@ namespace ctb::app
 
    void CtDataViewModel::GetValueByRow(wxVariant& variant, unsigned row, unsigned col) const 
    {
-      auto row_count = m_dataset->rowCount();
-      auto col_count = std::ssize(m_dataset->availableListColumns());
-      if ( std::cmp_greater_equal(row , row_count) or std::cmp_greater_equal(col , col_count))
+      // this gets called for every visible cell whenever the list repaints, so avoid unnecessary work/copies
+      const auto row_count = m_dataset->rowCount();
+      const auto list_cols = m_dataset->availableListColumns();
+      if (std::cmp_greater_equal(row, row_count) or std::cmp_greater_equal(col, list_cols.size()))
       {
-         SPDLOG_DEBUG("CtDataViewModel::GetValueByRow() called with invalid coordinates {} (max {}), {} (max{}).", row, row_count, col, col_count);
+         SPDLOG_DEBUG("CtDataViewModel::GetValueByRow() called with invalid coordinates {} (max {}), {} (max{}).", row, row_count, col,
+                      list_cols.size());
          return;
       }
-      const auto& list_col = m_dataset->availableListColumns()[col];
+      const auto& list_col = list_cols[col];
+      const auto& val      = m_dataset->getRowProperty(row, list_col.prop_id);
+
+      // String and Number columns display string values as-is, so we can skip the intermediate std::string copy.
+      using Format = CtListColumn::Format;
+      if (val.hasString() and (list_col.format == Format::String or list_col.format == Format::Number))
+      {
+         const auto str = val.asStringView();
+         variant        = wxString::FromUTF8(str.data(), str.size());
+         return;
+      }
 
       // format as string and return it to caller
-      const auto& val = m_dataset->getRowProperty(row, list_col.prop_id);
       variant = list_col.getDisplayValue(val);
    }
 

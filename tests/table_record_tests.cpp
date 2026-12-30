@@ -1,10 +1,20 @@
 // Tests for CSV -> TableRecord parsing via loadTableData() / CSVReader::for_each_row().
 
+#include "ctb/tables/BottleInventoryTraits.h"
+#include "ctb/tables/ConsumedWineTraits.h"
+#include "ctb/tables/PendingWineTraits.h"
+#include "ctb/tables/PrivateNotesTraits.h"
+#include "ctb/tables/ProReviewsCacheTraits.h"
+#include "ctb/tables/PurchasedWineTraits.h"
+#include "ctb/tables/ReadyToDrinkTraits.h"
+#include "ctb/tables/TaggedWinesTraits.h"
 #include "ctb/tables/TastingNotesTraits.h"
+#include "ctb/tables/WineListTraits.h"
 #include "ctb/tables/table_data.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -61,6 +71,44 @@ namespace ctb::tests
       private:
          fs::path m_folder;
       };
+
+
+      /// @brief Loads a single all-blank row for the specified table type. This runs the traits class's
+      ///        onRecordParse(), which asserts (in debug builds) if it touches a property that isn't in its Schema.
+      template<typename TraitsT>
+      void checkBlankRowParses(std::string_view folder_name)
+      {
+         size_t col_count{};
+         for (const auto& field : vws::values(TraitsT::Schema))
+         {
+            col_count = std::max(col_count, static_cast<size_t>(field.csv_col.value_or(0)) + 1);
+         }
+
+         const auto folder = fs::temp_directory_path() / "ctb_table_record_tests" / folder_name;
+         fs::create_directories(folder);
+         {
+            std::ofstream out{ getTablePath(folder, TraitsT::getTableId(), DataFormatId::csv), std::ios::binary | std::ios::trunc };
+            for (size_t i = 0; i < col_count; ++i)
+               out << (i ? "," : "") << "col" << i;
+            out << '\n' << std::string(col_count - 1, ',') << '\n';
+         }
+         auto result = loadTableData<CtDataTable<TraitsT>>(folder, TraitsT::getTableId());
+
+         std::error_code ec{};
+         fs::remove_all(folder, ec);
+
+         INFO("table: " << folder_name);
+         REQUIRE(result.has_value());
+         REQUIRE(result->size() == 1);
+
+         const auto& rec = result->front();
+         for (const auto& field : vws::values(TraitsT::Schema))
+         {
+            CHECK(rec.hasProperty(field.prop_id));
+         }
+         CHECK_FALSE(rec.hasProperty(Prop::NoField));
+         CHECK(rec[Prop::NoField].isNull());
+      }
 
    }   // namespace
 
@@ -162,4 +210,38 @@ namespace ctb::tests
       CHECK(rec[Prop::TastingCommentCount].isNull());    // col 38
    }
 
+}   // namespace ctb::tests
+
+
+namespace ctb::tests
+{
+   TEST_CASE("every table type parses a blank row", "[TableRecord]")
+   {
+      checkBlankRowParses<BottleInventoryTraits>("inventory");
+      checkBlankRowParses<ConsumedWineTraits>("consumed");
+      checkBlankRowParses<PendingWineTraits>("pending");
+      checkBlankRowParses<PrivateNotesTraits>("private_notes");
+      checkBlankRowParses<ProReviewsCacheTraits>("pro_reviews");
+      checkBlankRowParses<PurchasedWineTraits>("purchased");
+      checkBlankRowParses<ReadyToDrinkTraits>("ready_to_drink");
+      checkBlankRowParses<TaggedWinesTraits>("tagged");
+      checkBlankRowParses<TastingNotesTraits>("tasting_notes");
+      checkBlankRowParses<WineListTraits>("wine_list");
+   }
+
+
+   TEST_CASE("record property lookup uses the table's schema", "[TableRecord]")
+   {
+      using Record = CtTableRecord<ConsumedWineTraits>;
+
+      // WineAndVintage is calculated by onRecordParse() and shown in the Consumed list, so it must be in the Schema.
+      STATIC_CHECK(Record::hasProperty(Prop::WineAndVintage));
+      STATIC_CHECK(Record::hasProperty(Prop::ConsumeYear));
+      STATIC_CHECK_FALSE(Record::hasProperty(Prop::QtyOnHand));
+      STATIC_CHECK_FALSE(Record::hasProperty(Prop::TagMaxPrice));   // largest Prop value, beyond this table's slot table
+
+      Record rec{};
+      CHECK(rec[Prop::WineAndVintage].isNull());
+      CHECK(rec[Prop::TagMaxPrice].isNull());
+   }
 }   // namespace ctb::tests
