@@ -11,7 +11,6 @@
 #include "ctb/utility_templates.h"
 
 #include <wx/arrstr.h>
-#include <wx/config.h>
 
 
 namespace ctb::app
@@ -96,38 +95,6 @@ namespace ctb::app
    // deduction guide
    template<typename WndT> ScopedStatusText(std::string_view, WndT*) -> ScopedStatusText<WndT>;
 
-
-   /// @brief class to restore config object to root path when going out of scope
-   ///
-   /// this is useful because the config object's current path is persistent and some
-   /// of the wxWidgets code assumes starting path of "/" (eg wxPersist functionality)
-   ///
-   /// It should go without saying that the wxConfigBase& referenced passed to the
-   /// constructor of an instance of this class needs to outlive the ScopedConfigPath
-   /// 
-   class ScopedConfigPath final
-   {
-   public:
-      static constexpr const char* CONFIG_ROOT = "/";
-
-      explicit ScopedConfigPath(wxConfigBase& config) : m_config(config)
-      {}
-      ~ScopedConfigPath()        { m_config.SetPath(CONFIG_ROOT); }
-      
-      wxConfigBase& get()        { return m_config;       }
-      wxConfigBase* operator->() { return &m_config;      }
-      wxConfigBase& operator*()  { return m_config;       }
-
-      ScopedConfigPath() = delete;
-      ScopedConfigPath(const ScopedConfigPath&) = delete;
-      ScopedConfigPath(ScopedConfigPath&&) = delete;
-      ScopedConfigPath& operator=(const ScopedConfigPath&) = delete;
-      ScopedConfigPath& operator=(ScopedConfigPath&&) = delete;
-
-   private:
-      wxConfigBase& m_config; // NOLINT 
-
-   };
 
    template<EnumType EnumT>
    wxString wxEnumToString(EnumT e)

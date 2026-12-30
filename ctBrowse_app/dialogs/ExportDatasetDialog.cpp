@@ -38,7 +38,8 @@ namespace ctb::app
       wxWindowUpdateLocker lock_refresh{ this };
 
       // handle transfer for non-validator members before calling base.
-      m_path_text_ctl->SetValue(m_export_options.target_path.c_str());
+      // saved paths use forward slashes, but show the user native separators.
+      m_path_text_ctl->SetValue(fs::path{ m_export_options.target_path }.make_preferred().c_str());
 
       rng::for_each(vws::iota(0U, m_checklist_ctl->GetCount()),
                     [this](unsigned int idx)
@@ -94,7 +95,7 @@ namespace ctb::app
       dlg_sizer->Add(target_path_sizer, wxSizerFlags{}.Border().Expand());
 
       // Textbox for target file path.
-      m_path_text_ctl = new wxTextCtrl(this, wxID_ANY, m_export_options.target_path.c_str());
+      m_path_text_ctl = new wxTextCtrl(this, wxID_ANY, fs::path{ m_export_options.target_path }.make_preferred().c_str());
       m_path_text_ctl->SetMinSize(FromDIP(wxSize{ PATH_CTL_MIN_WIDTH, -1 }));
       target_path_sizer->Add(m_path_text_ctl, wxSizerFlags{1}.Border(wxLEFT|wxBOTTOM));
 

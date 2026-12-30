@@ -6,27 +6,22 @@
 #include <ctb/utility.h>
 
 #include <fmt/std.h>
-#include <memory>
-#include <wx/fileconf.h>
+
+#include <filesystem>
+#include <string>
 
 namespace ctb::app
 {
+   using namespace layout;
+
    AppSettings::AppSettings(std::string data_folder, std::string log_folder)
       : m_user_data_folder{ std::move(data_folder) },
-        m_log_folder{ std::move(log_folder) }
+        m_log_folder{ std::move(log_folder) },
+        m_settings_file{ fs::path{ m_user_data_folder } / ctb::format("{}_{}", constants::APP_NAME_SHORT, constants::SETTINGS_FILENAME) }
    {
-      // wxWidgets won't create this dir if it doesn't already exist.
       fs::create_directories(m_user_data_folder);
 
       std::unique_lock lock{ m_mutex };
-
-      // Set up config object to use file even on windows (registry is yuck)
-      auto cfg = std::make_unique<wxFileConfig>(constants::APP_NAME_LONG,
-                                                wxEmptyString,
-                                                wxEmptyString,
-                                                wxEmptyString,
-                                                wxCONFIG_USE_LOCAL_FILE | wxCONFIG_USE_SUBDIR);
-      wxConfigBase::Set(cfg.release());
       load();
    }
 
@@ -57,31 +52,20 @@ namespace ctb::app
    }
 
 
-   ScopedConfigPath AppSettings::getConfig(std::string_view initial_path) const noexcept(false)
-   {
-      auto* config = wxConfigBase::Get(false);
-      if (nullptr == config)
-      {
-         throw Error{ constants::ERROR_STR_NO_CONFIG_STORE };
-      }
-      config->SetPath(wxFromSV(initial_path));
-      return ScopedConfigPath(*config);
-   }
-
-
    void AppSettings::load()
    {
-      auto cfg = getConfig(ScopedConfigPath::CONFIG_ROOT);
+      if (!fs::exists(m_settings_file)) return;   // first run, use defaults.
 
-      auto json_text = cfg->Read(wxFromSV(JSON_SETTINGS_PROP), "").utf8_string();
-      if (json_text.empty()) return;
+      JsonData    settings_data{ m_settings };   // preserves defaults for any settings not in the file.
+      std::string json_text{};
 
-      JsonData settings_data{ m_settings };   // preserves defaults for any settings not in the json text.
-
-      auto ec = glz::read_json(settings_data, json_text.c_str());
-      if (ec)
+      if (auto ec = glz::read_file_json(settings_data, m_settings_file.string(), json_text))
       {
-         throw ctb::Error{ Error::Category::ParseError, glz::format_error(ec) };
+         if (ec.ec == glz::error_code::file_open_failure)
+         {
+            throw ctb::Error{ Error::Category::FileError, constants::FMT_ERROR_STR_SETTINGS_OPEN, m_settings_file.generic_string() };
+         }
+         throw ctb::Error{ Error::Category::ParseError, constants::FMT_ERROR_STR_SETTINGS_PARSE, glz::format_error(ec, json_text) };
       }
 
       m_settings = std::move(settings_data);
@@ -91,12 +75,16 @@ namespace ctb::app
    void AppSettings::save()
    {
       std::string json_text{};
-      auto        ec = glz::write_json(m_settings, json_text);
-      if (ec)
+      if (auto ec = glz::write<glz::opts{ .prettify = true }>(m_settings, json_text))
       {
          throw ctb::Error{ Error::Category::ParseError, glz::format_error(ec) };
       }
-      getConfig()->Write(wxFromSV(JSON_SETTINGS_PROP), json_text.c_str());
+
+      // Write to a temp file and then swap it in, so a crash or full disk mid-write can't leave a truncated settings file.
+      auto temp_file = m_settings_file;
+      temp_file += ".tmp";
+      saveTextToFile(temp_file, json_text, true);
+      fs::rename(temp_file, m_settings_file);
    }
 
 
@@ -275,7 +263,7 @@ namespace ctb::app
 
       auto collection_name = ds->getCollectionName();
 
-      // this is a what we'll use if we can't successfully load a compatible export option set from the config store.
+      // this is a what we'll use if we can't successfully load a compatible export option set from settings.
       CtDatasetExportOptions ds_options{ .table_id = ds->getTableId(), .collection_name = collection_name };
 
       auto saved_result = getExportOptionsForCollection(collection_name);
@@ -315,8 +303,73 @@ namespace ctb::app
 
    void AppSettings::saveDefaultExportOptions(const CtDatasetExportOptions& export_options) noexcept(false)
    {
+      // Store paths with forward slashes (which Windows accepts) rather than native backslashes, since backslashes have to be
+      // escaped in json and that makes the settings file a pain to hand-edit.
+      auto options        = export_options;
+      options.target_path = options.target_path.generic_string();
+
       std::unique_lock lock(m_mutex);
-      m_settings.export_settings[export_options.collection_name] = export_options;
+      m_settings.export_settings.insert_or_assign(options.collection_name, std::move(options));
+      save();
+   }
+
+
+   auto AppSettings::getWindowGeometry(std::string_view window_name) const -> std::optional<WindowGeometry>
+   {
+      std::shared_lock lock(m_mutex);
+
+      if (auto it = m_settings.window_geometry.find(window_name); it != m_settings.window_geometry.end())
+      {
+         return it->second;
+      }
+      return std::nullopt;
+   }
+
+
+   void AppSettings::saveWindowGeometry(std::string_view window_name, const WindowGeometry& geometry)
+   {
+      std::unique_lock lock(m_mutex);
+      m_settings.window_geometry.insert_or_assign(std::string{ window_name }, geometry);
+      save();
+   }
+
+
+   auto AppSettings::getSplitterLayout(std::string_view window_name) const -> std::optional<SplitterLayout>
+   {
+      std::shared_lock lock(m_mutex);
+
+      if (auto it = m_settings.splitter_layout.find(window_name); it != m_settings.splitter_layout.end())
+      {
+         return it->second;
+      }
+      return std::nullopt;
+   }
+
+
+   void AppSettings::saveSplitterLayout(std::string_view window_name, const SplitterLayout& layout)
+   {
+      std::unique_lock lock(m_mutex);
+      m_settings.splitter_layout.insert_or_assign(std::string{ window_name }, layout);
+      save();
+   }
+
+
+   auto AppSettings::getDataViewLayout(std::string_view window_name) const -> std::optional<DataViewLayout>
+   {
+      std::shared_lock lock(m_mutex);
+
+      if (auto it = m_settings.dataview_layout.find(window_name); it != m_settings.dataview_layout.end())
+      {
+         return it->second;
+      }
+      return std::nullopt;
+   }
+
+
+   void AppSettings::saveDataViewLayout(std::string_view window_name, const DataViewLayout& layout)
+   {
+      std::unique_lock lock(m_mutex);
+      m_settings.dataview_layout.insert_or_assign(std::string{ window_name }, layout);
       save();
    }
 

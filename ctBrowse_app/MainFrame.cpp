@@ -7,6 +7,7 @@
  *********************************************************************/
 #include "MainFrame.h"
 #include "App.h"
+#include "layout_persistence.h"
 #include "table_sync_helpers.h"
 
 #include "dialogs/ExportDatasetDialog.h"
@@ -28,7 +29,6 @@
 #include <wx/gdicmn.h>
 #include <wx/icon.h>
 #include <wx/menu.h>
-#include <wx/persist/toplevel.h>
 #include <wx/srchctrl.h>
 #include <wx/statusbr.h>
 #include <wx/stockitem.h>
@@ -240,7 +240,7 @@ namespace ctb::app
 
       Bind(wxEVT_CLOSE_WINDOW, &MainFrame::onCloseWindow, this);
 
-      if (!wxPersistentRegisterAndRestore(this, constants::RES_NAME_MAINFRAME))
+      if (!layout::registerAndRestoreGeometry(this, constants::RES_NAME_MAINFRAME))
       {
          Center(wxBOTH);
       }

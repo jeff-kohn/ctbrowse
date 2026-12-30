@@ -7,11 +7,12 @@
 *********************************************************************/
 #include "views/DatasetListView.h"
 
+#include "layout_persistence.h"
 #include "MainFrame.h"
 #include "wx_helpers.h"
 
 #include <wx/menu.h>
-#include <wx/persist/dataview.h>
+#include <wx/persist.h>
 #include <wx/wupdlock.h>
 
 namespace ctb::app
@@ -76,7 +77,7 @@ namespace ctb::app
             AppendTextColumn(col.display_name.c_str(), static_cast<uint32_t>(idx), wxDATAVIEW_CELL_INERT, wxCOL_WIDTH_AUTOSIZE,
                              static_cast<wxAlignment>(col.col_align));
          }
-         wxPersistentRegisterAndRestore(this, wxFromSV(m_model->getDataset()->getTableName()));
+         layout::registerAndRestoreDataView(this, m_model->getDataset()->getTableName());
       }
       catch (...)
       {

@@ -3,12 +3,15 @@
 
 #include "app_constants.h"
 #include "CtDatasetExportOptions.h"
+#include "layout_persistence.h"
 #include "wx_helpers.h"
 
 #include <ctb/CredentialWrapper.h>
 #include <ctb/interfaces/IDataset.h>
 #include <ctb/tables/table_data.h>
 
+#include <map>
+#include <optional>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -65,6 +68,8 @@ namespace ctb::app
       Logs,                // where log file is stored. Defaults to the local (non-roaming) cache folder rather than a subfolder of root.
       Tables,              // where the data tables (i.e. CSV files) are stored.
    };
+
+
 
 
    class AppSettings
@@ -155,13 +160,36 @@ namespace ctb::app
       void saveDefaultExportOptions(const CtDatasetExportOptions& export_options) noexcept(false);
 
 
-   private:
-      static constexpr auto JSON_SETTINGS_PROP = "json_settings"sv;
+      /// @brief get the saved geometry for the named top-level window, or nullopt if there isn't any.
+      [[nodiscard]] auto getWindowGeometry(std::string_view window_name) const -> std::optional<layout::WindowGeometry>;
 
+      /// @brief save the geometry for the named top-level window.
+      void saveWindowGeometry(std::string_view window_name, const layout::WindowGeometry& geometry);
+
+      /// @brief get the saved layout for the named splitter window, or nullopt if there isn't any.
+      [[nodiscard]] auto getSplitterLayout(std::string_view window_name) const -> std::optional<layout::SplitterLayout>;
+
+      /// @brief save the layout for the named splitter window.
+      void saveSplitterLayout(std::string_view window_name, const layout::SplitterLayout& layout);
+
+      /// @brief get the saved column layout for the named data view, or nullopt if there isn't any.
+      [[nodiscard]] auto getDataViewLayout(std::string_view window_name) const -> std::optional<layout::DataViewLayout>;
+
+      /// @brief save the column layout for the named data view.
+      void saveDataViewLayout(std::string_view window_name, const layout::DataViewLayout& layout);
+
+
+   private:
+      /// @brief load settings from the json file, if it exists. Throws a ctb::Error if it can't be read/parsed.
       void load();
+
+      /// @brief write settings to the json file. Caller must hold a unique lock on m_mutex.
       void save();
 
-      using ExportSettingsMap = std::map<std::string, CtDatasetExportOptions, std::less<> >;
+      using ExportSettingsMap  = std::map<std::string, CtDatasetExportOptions, std::less<> >;
+      using WindowGeometryMap  = std::map<std::string, layout::WindowGeometry, std::less<> >;
+      using SplitterLayoutMap  = std::map<std::string, layout::SplitterLayout, std::less<> >;
+      using DataViewLayoutMap  = std::map<std::string, layout::DataViewLayout, std::less<> >;
 
       struct JsonData
       {
@@ -174,21 +202,17 @@ namespace ctb::app
          std::string web_client_data_folder{ ctb::format(constants::FMT_DEFAULT_BROWSER_DATA_PATH, constants::APP_NAME_LONG) };
          std::string web_client_app_path{ constants::DEFAULT_BROWSER_EXE_PATH };
          ExportSettingsMap export_settings{};
+         WindowGeometryMap window_geometry{};
+         SplitterLayoutMap splitter_layout{};
+         DataViewLayoutMap dataview_layout{};
       };
 
       std::string m_user_data_folder{};
       std::string m_log_folder{};
+      fs::path    m_settings_file{};   // must be declared after m_user_data_folder, since it's initialized from it.
       mutable std::shared_mutex m_mutex{};
 
       JsonData m_settings{};
-
-
-      /// @brief Get the current config object. This should go away once we move the rest of the settings into this class so we
-      /// can just put everything into a json file.
-      ///
-      /// AFAIK the wxWidgets config store is not thread-safe, since multiple calls to SetPath() would be problematic. This should only be used from UI thread.
-      auto getConfig(std::string_view initial_path = ScopedConfigPath::CONFIG_ROOT) const noexcept(false) -> ScopedConfigPath;
-
    };
 
 }   // namespace ctb::app

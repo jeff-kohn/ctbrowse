@@ -99,6 +99,7 @@ namespace ctb::constants
    inline constexpr const char* FMT_EXPORT_DATASET_TITLE            = "Export Dataset '{}'";
    inline constexpr const char* FMT_DEFAULT_BROWSER_DATA_PATH       = R"(%LOCALAPPDATA%\{}\WebView)";
    inline constexpr const char* DEFAULT_BROWSER_EXE_PATH            = R"(%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe)";
+   inline constexpr const char* SETTINGS_FILENAME                   = "settings.json";
 
    inline constexpr const char* INFO_MSG_NO_MATCHING_ROWS           = "No rows matched the search text.";
    inline constexpr const char* ERROR_USER_CANCELED                 = "User canceled operation.";
@@ -190,11 +191,13 @@ namespace ctb::constants
 
    // app-specific error messages.
    inline constexpr const char* ERROR_STR_NO_EXPORT_PROPS_SELECTED  = "No properties selected. You must select at least one property.";
-   inline constexpr const char* ERROR_STR_NO_CONFIG_STORE           = "No configuration store available.";
    inline constexpr const char* ERROR_STR_DETAILS_VIEW_NULL_DATASET = "Creating a details view requires a valid dataset";
 
    inline constexpr const char* FMT_ERROR_STR_NO_EXPORT_OPTIONS           = "No export settings found for collection '{}'.";
    inline constexpr const char* FMT_ERROR_STR_INVALID_DETAIL_VIEW        = "No DetailsView factory for table id '{}'";
+   inline constexpr const char* FMT_ERROR_STR_SETTINGS_OPEN              = "Couldn't open settings file '{}'.";
+   inline constexpr const char* FMT_ERROR_STR_SETTINGS_PARSE             ="Couldn't load JSON settings due to unexpected format, this likely means a "
+                                                                            "corrupted settings file.\n\nDetails: {}";
 
    inline constexpr const char* FMT_TABLE_DOWNLOAD_SUCCESSFUL_TOAST       = "Successfully downloaded the following tables:\n\t{}";
    inline constexpr const char* FMT_TABLE_DOWNLOAD_FAILED_TOAST           = "Failed to download the following tables:\n\t{}\nSee log file for more details";

@@ -11,7 +11,9 @@
 #include "views/DetailsViewTaggedWine.h"
 #include "views/DetailsViewTastingNotes.h"
 
-#include <wx/persist/splitter.h>
+#include "layout_persistence.h"
+
+#include <wx/splitter.h>
 
 
 namespace ctb::app
@@ -110,14 +112,14 @@ namespace ctb::app
       m_options_panel  = DatasetOptionsView::create(this, event_source);
       m_right_splitter = new wxSplitterWindow{ this };
       SplitVertically(m_options_panel, m_right_splitter);
-      wxPersistentRegisterAndRestore(this, "DatasetMultiView");
+      layout::registerAndRestoreSplitter(this, "DatasetMultiView");
 
       // nested splitter contains grid and details
       m_listView      = DatasetListView::create(m_right_splitter, event_source);
       m_details_panel = createDetailsView(m_right_splitter, event_source);
       m_right_splitter->SplitVertically(m_listView, m_details_panel);
       m_right_splitter->SetMinimumPaneSize(MIN_PANE_SIZE);
-      wxPersistentRegisterAndRestore(m_right_splitter, "DatasetMultiViewNested");
+      layout::registerAndRestoreSplitter(m_right_splitter, "DatasetMultiViewNested");
       
       // For some reason the CalLAfter() is required, otherwise this call messes up the
       // next splitter layout. No idea why but this works.

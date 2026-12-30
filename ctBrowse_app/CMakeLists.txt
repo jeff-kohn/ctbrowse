@@ -48,6 +48,8 @@ target_sources(${TARGET_NAME}
      "CtCredentialManager.cpp"
      "CtCredentialManager.h"
      "CtDatasetExportOptions.h"
+     "layout_persistence.cpp"
+     "layout_persistence.h"
      "MainFrame.cpp"
      "MainFrame.h"
      "wx_helpers.h"
@@ -161,9 +163,7 @@ if (CTB_USE_PRECOMPILED_HEADERS)
          <wx/app.h>
          <wx/button.h>
          <wx/checklst.h>
-         <wx/config.h>
          <wx/event.h>
-         <wx/fileconf.h>
          <wx/frame.h>
          <wx/gdicmn.h>
          <wx/panel.h>

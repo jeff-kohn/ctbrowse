@@ -12,6 +12,7 @@
 
 #include <ctb/model/CtDatasetMgr.h>
 
+#include <wx/config.h>
 #include <wx/image.h>
 #include <wx/msgdlg.h>
 #include <wx/notifmsg.h>
@@ -40,6 +41,9 @@ namespace ctb::app
 
          auto& std_paths = wxStandardPaths::Get();
          std_paths.SetFileLayout(wxStandardPaths::FileLayout::FileLayout_XDG);
+
+         // All settings live in AppSettings' json file. Make sure wx never creates a wxConfig (and ini file) behind our back
+         wxConfigBase::DontCreateOnDemand();
 
          m_settings = std::make_unique<AppSettings>(
             std_paths.GetUserDataDir().utf8_string(),
@@ -130,13 +134,8 @@ namespace ctb::app
       if (!clean_shutdown)
       {
          // Abandoned async operations still reference objects that normal teardown would destroy (and would complete into
-         // them later), so skip destructors entirely. Save settings first, since the global wxConfig is normally only
-         // flushed when wx deletes it during cleanup. The OS reclaims everything else, and closing our job object handle
-         // terminates the headless browser.
-         if (auto* config = wxConfigBase::Get(false))
-         {
-            config->Flush();
-         }
+         // them later), so skip destructors entirely. AppSettings writes to disk on every change so there's nothing to flush.
+         // The OS reclaims everything else, and closing our job object handle terminates the headless browser.
          std::quick_exit(EXIT_FAILURE);
       }
 
