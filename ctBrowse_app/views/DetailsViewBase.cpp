@@ -41,6 +41,15 @@ namespace ctb::app
       // sending a WM_SIZE event is the most reliable way to do that. Using CallAfter() ensures that this will happen after all other subscribers
       // have handled the dataset event.
       getEventHandler().addHandler(DatasetEvent::Id::RowSelected, [this](auto&&) { CallAfter([this] { SendSizeEvent(); }); });
+
+      // Most of our content is horizontally centered (native EDIT/STATIC controls), and Windows only invalidates the newly-exposed
+      // area on resize, so force a full repaint (including children) whenever our size changes, e.g. when the splitter sash moves.
+      Bind(wxEVT_SIZE,
+           [this](wxSizeEvent& event)
+           {
+              event.Skip();   // let wxPanel's default handler run the sizer Layout()
+              Refresh();      // wxMSW Refresh() invalidates all child windows too (RDW_ALLCHILDREN)
+           });
    }
 
 
